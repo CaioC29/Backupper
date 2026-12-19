@@ -1,0 +1,4 @@
+# Coloca as bibliotecas do Visual C++ dentro do .exe: sem isto, ele não abriria num PC
+# que não as tivesse instaladas
+[target.'cfg(target_env = "msvc")']
+rustflags = ["-C", "target-feature=+crt-static"]

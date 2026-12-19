@@ -1,0 +1,29 @@
+[package]
+name = "backupper"
+version = "0.1.0"
+edition = "2024"
+description = "Backup simples de pastas antes de formatar o PC"
+
+[dependencies]
+# Só o desenho por processador (renderer-software): funciona mesmo sem driver de vídeo
+slint = { version = "1.19", default-features = false, features = [
+    "std", "compat-1-2", "backend-winit", "renderer-software", "accessibility",
+] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug", "Win32_UI_Shell",
+] }
+
+[build-dependencies]
+slint-build = "1.19"
+# Ícone do .exe, gerado a partir dos SVGs da pasta assets
+resvg = { version = "0.49", default-features = false }
+winresource = "0.1"
+
+# Versão final: prioriza um .exe pequeno
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

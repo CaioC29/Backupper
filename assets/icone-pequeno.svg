@@ -1,0 +1,7 @@
+<!-- Versão para até 48 px (barra de título e barra de tarefas): fundo mais claro, para não
+     sumir na barra escura do Windows, cantos mais redondos e a seta a 82% do tamanho.
+     Se mudar o icone.svg, mude aqui também. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000">
+  <rect width="1000" height="1000" rx="200" fill="#34333b"/>
+  <path transform="translate(90 90) scale(.82)" d="M142.777 251.307 857.223 142.777 772.95 857.223M857.223 142.777 142.777 857.223" fill="none" stroke="#e65050" stroke-width="177" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

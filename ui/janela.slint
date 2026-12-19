@@ -1,0 +1,354 @@
+import { Palette, ScrollView } from "std-widgets.slint";
+
+export struct LinhaPasta {
+    icone: int,
+    nome: string,
+    detalhe: string,
+    alerta: bool,
+    tamanho: string,
+    pronta: bool,
+    marcada: bool,
+}
+
+export struct LinhaDisco {
+    nome: string,
+    detalhe: string,
+    alerta: bool,
+    escolhido: bool,
+}
+
+// Cores: mude aqui para trocar o visual do programa inteiro. O destaque é a cor da seta
+// do ícone, e os tons neutros partem do fundo dele (#222023).
+// Em cada linha, a primeira é a do tema escuro e a segunda a do claro (segue o Windows).
+global Cores {
+    in property <bool> escuro: Palette.color-scheme == ColorScheme.dark;
+    out property <color> fundo: escuro ? #18161a : #f6f4f5;
+    out property <color> painel: escuro ? #222023 : #ffffff;
+    out property <color> sobre: escuro ? #2d2a2f : #f4eff1;       // com o mouse em cima
+    out property <color> linha: escuro ? #39353b : #e5dfe2;       // bordas e divisórias
+    out property <color> controle: escuro ? #8d868f : #857d83;    // contorno das caixinhas
+    out property <color> texto: escuro ? #f5f2f4 : #222023;
+    out property <color> apagado: escuro ? #aea7b0 : #645d63;     // textos secundários
+    out property <color> destaque: #e65050;
+    out property <color> destaque-sobre: #f06a66;                 // botão com o mouse em cima
+    out property <color> no-destaque: #1a0b0c;                    // texto em cima do destaque
+    // Avisos e erros ficam em âmbar: em vermelho, pareceriam só mais um destaque
+    out property <color> alerta: escuro ? #f0b866 : #8f5200;
+}
+
+// Na mesma ordem de PASTAS em src/pastas.rs
+global Icones {
+    out property <[image]> lista: [
+        @image-url("icones/desktop.svg"),
+        @image-url("icones/documentos.svg"),
+        @image-url("icones/downloads.svg"),
+        @image-url("icones/imagens.svg"),
+        @image-url("icones/videos.svg"),
+        @image-url("icones/musicas.svg"),
+    ];
+}
+
+// Uma linha clicável inteira, que também funciona com Tab e Espaço
+component Linha inherits Rectangle {
+    in property <bool> divisoria;
+    callback acionada;
+
+    height: 48px;
+    background: toque.has-hover ? Cores.sobre : transparent;
+    animate background { duration: 120ms; }
+
+    toque := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.acionada(); }
+    }
+    foco := FocusScope {
+        focus-on-click: false;
+        key-pressed(evento) => {
+            if (evento.text == " " || evento.text == "\n") {
+                root.acionada();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    if root.divisoria: Rectangle {
+        x: 14px;
+        y: 0;
+        width: parent.width - 28px;
+        height: 1px;
+        background: Cores.linha;
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+        @children
+    }
+    if foco.has-focus: Rectangle {
+        x: 3px;
+        y: 3px;
+        width: parent.width - 6px;
+        height: parent.height - 6px;
+        border-width: 2px;
+        border-radius: 8px;
+        border-color: Cores.destaque;
+    }
+}
+
+component NomeDetalhe inherits VerticalLayout {
+    in property <string> nome;
+    in property <string> detalhe;
+    in property <bool> alerta;
+    alignment: center;
+    horizontal-stretch: 1;
+    Text {
+        text: root.nome;
+        font-size: 14px;
+        color: Cores.texto;
+        overflow: elide;
+    }
+    Text {
+        text: root.detalhe;
+        font-size: 12px;
+        color: root.alerta ? Cores.alerta : Cores.apagado;
+        overflow: elide;
+    }
+}
+
+component Titulo inherits Text {
+    font-size: 17px;
+    font-weight: 600;
+    color: Cores.texto;
+}
+
+component Painel inherits Rectangle {
+    background: Cores.painel;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Cores.linha;
+    VerticalLayout {
+        padding: 4px;
+        @children
+    }
+}
+
+component BotaoPrincipal inherits Rectangle {
+    in property <string> texto;
+    in property <bool> ativo;
+    callback clicado;
+
+    accessible-role: button;
+    accessible-label: root.texto;
+    accessible-enabled: root.ativo;
+    accessible-action-default => { if (root.ativo) { root.clicado(); } }
+
+    width: 160px;
+    height: 44px;
+    border-radius: 10px;
+    background: !root.ativo ? Cores.linha
+        : toque.pressed ? Cores.destaque
+        : toque.has-hover ? Cores.destaque-sobre : Cores.destaque;
+    animate background { duration: 120ms; }
+
+    toque := TouchArea {
+        enabled: root.ativo;
+        mouse-cursor: root.ativo ? pointer : default;
+        clicked => { root.clicado(); }
+    }
+    foco := FocusScope {
+        enabled: root.ativo;
+        focus-on-click: false;
+        key-pressed(evento) => {
+            if (evento.text == " " || evento.text == "\n") {
+                root.clicado();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    Text {
+        text: root.texto;
+        font-size: 15px;
+        font-weight: 600;
+        color: root.ativo ? Cores.no-destaque : Cores.apagado;
+    }
+    if foco.has-focus: Rectangle {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        border-width: 2px;
+        border-radius: 13px;
+        border-color: Cores.destaque;
+    }
+}
+
+export component Janela inherits Window {
+    in property <[LinhaPasta]> pastas;
+    in property <[LinhaDisco]> discos;
+    in property <bool> procurando-discos: true;
+    in property <string> resumo;
+    in property <string> aviso;
+    in property <bool> nao-cabe;
+    in property <bool> pode-comecar;
+    callback alternar-pasta(int);
+    callback escolher-disco(int);
+
+    property <bool> clicou-no-teste;
+
+    title: "Backupper (teste)";
+    icon: @image-url("../assets/icone-pequeno.svg");
+    background: Cores.fundo;
+    default-font-family: "Segoe UI";
+    preferred-width: 580px;
+    preferred-height: 640px;
+    min-width: 440px;
+    min-height: 380px;
+
+    VerticalLayout {
+        // Se a tela for pequena, só esta parte rola: o botão fica sempre à vista
+        rolagem := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            VerticalLayout {
+                padding: 24px;
+                padding-top: 20px;
+                padding-bottom: 20px;
+                alignment: start;
+
+                Titulo { text: "O que salvar"; }
+                Rectangle { height: 10px; }
+                Painel {
+                    for pasta[i] in root.pastas: Linha {
+                        divisoria: i > 0;
+                        accessible-role: checkbox;
+                        accessible-label: pasta.nome + ", " + pasta.tamanho;
+                        accessible-checkable: true;
+                        accessible-checked: pasta.marcada;
+                        accessible-action-default => { root.alternar-pasta(i); }
+                        acionada => { root.alternar-pasta(i); }
+
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                border-radius: 4px;
+                                border-width: pasta.marcada ? 0px : 1.5px;
+                                border-color: Cores.controle;
+                                background: pasta.marcada ? Cores.destaque : transparent;
+                                if pasta.marcada: Image {
+                                    width: 16px;
+                                    height: 16px;
+                                    source: @image-url("icones/marca.svg");
+                                    colorize: Cores.no-destaque;
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                width: 20px;
+                                height: 20px;
+                                source: Icones.lista[pasta.icone];
+                                colorize: pasta.marcada ? Cores.texto : Cores.apagado;
+                            }
+                        }
+                        NomeDetalhe {
+                            nome: pasta.nome;
+                            detalhe: pasta.detalhe;
+                            alerta: pasta.alerta;
+                        }
+                        Text {
+                            text: pasta.tamanho;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                            font-size: 14px;
+                            color: pasta.pronta && pasta.marcada ? Cores.texto : Cores.apagado;
+                        }
+                    }
+                }
+
+                Rectangle { height: 24px; }
+                Titulo { text: "Onde guardar"; }
+                Rectangle { height: 10px; }
+                Painel {
+                    if root.discos.length == 0: Text {
+                        height: 48px;
+                        text: root.procurando-discos ? "Procurando discos…" : "Nenhum disco encontrado";
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                        font-size: 14px;
+                        color: Cores.apagado;
+                    }
+                    for disco[i] in root.discos: Linha {
+                        divisoria: i > 0;
+                        accessible-role: radio-button;
+                        accessible-label: disco.nome + ", " + disco.detalhe;
+                        accessible-checkable: true;
+                        accessible-checked: disco.escolhido;
+                        accessible-action-default => { root.escolher-disco(i); }
+                        acionada => { root.escolher-disco(i); }
+
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                border-radius: 9px;
+                                border-width: disco.escolhido ? 5px : 1.5px;
+                                border-color: disco.escolhido ? Cores.destaque : Cores.controle;
+                            }
+                        }
+                        NomeDetalhe {
+                            nome: disco.nome;
+                            detalhe: disco.detalhe;
+                            alerta: disco.alerta;
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 0;
+            height: 76px;
+            background: Cores.painel;
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: Cores.linha;
+            }
+            HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                spacing: 16px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: root.resumo;
+                        font-size: 15px;
+                        font-weight: 600;
+                        color: Cores.texto;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.clicou-no-teste ? "Janela de teste: nada foi copiado" : root.aviso;
+                        font-size: 12px;
+                        color: root.nao-cabe ? Cores.alerta : Cores.apagado;
+                        overflow: elide;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    BotaoPrincipal {
+                        texto: "Fazer backup";
+                        ativo: root.pode-comecar;
+                        clicado => { root.clicou-no-teste = true; }
+                    }
+                }
+            }
+        }
+    }
+}
