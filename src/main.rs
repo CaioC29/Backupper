@@ -3,7 +3,7 @@
 //! A tela nunca espera o disco: o trabalho demorado roda em outras threads, que atualizam
 //! o `Estado` e pedem para a tela se redesenhar (veja `redesenhar` e `mostrar`).
 
-#![windows_subsystem = "windows"] // sem a janela preta de console
+#![cfg_attr(not(test), windows_subsystem = "windows")] // sem a janela preta de console
 
 mod copia;
 mod discos;
@@ -85,6 +85,7 @@ fn main() -> Result<(), slint::PlatformError> {
         .map(|(nome, caminho)| Pasta { nome, caminho, medida: Medida::default(), pronta: false, marcada: true })
         .collect();
 
+    janela.set_versao(concat!("v", env!("CARGO_PKG_VERSION")).into());
     janela.set_pastas(ModelRc::new(VecModel::<LinhaPasta>::default()));
     janela.set_discos(ModelRc::new(VecModel::<LinhaDisco>::default()));
     janela.set_andamento(ModelRc::new(VecModel::<LinhaAndamento>::default()));

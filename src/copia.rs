@@ -407,7 +407,7 @@ fn relatorio(origens: &[Origem], resultado: &Resultado) -> String {
         Fim::Cancelado => "CANCELADO antes do fim: faltam arquivos",
         Fim::Interrompido(texto) => &format!("INTERROMPIDO: {texto}. Faltam arquivos"),
     };
-    let mut t = format!("\u{feff}Relatório do Backupper\n\nTerminado em: {data} {hora}\nSituação: {situacao}\n");
+    let mut t = format!("\u{feff}Relatório do Backupper {}\n\nTerminado em: {data} {hora}\nSituação: {situacao}\n", env!("CARGO_PKG_VERSION"));
     let _ = writeln!(t, "Arquivos copiados: {} ({} bytes)", resultado.arquivos, resultado.bytes);
     let _ = writeln!(t, "Falhas: {}", resultado.falhas.len());
     if resultado.na_nuvem > 0 {

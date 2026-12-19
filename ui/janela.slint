@@ -225,10 +225,22 @@ component Escolha inherits VerticalLayout {
     in property <[LinhaPasta]> pastas;
     in property <[LinhaDisco]> discos;
     in property <bool> procurando-discos;
+    in property <string> versao;
     callback alternar-pasta(int);
     callback escolher-disco(int);
 
-    Titulo { text: "O que salvar"; }
+    HorizontalLayout {
+        Titulo {
+            horizontal-stretch: 1;
+            text: "O que salvar";
+        }
+        Text {
+            text: root.versao;
+            vertical-alignment: center;
+            font-size: 12px;
+            color: Cores.apagado;
+        }
+    }
     Rectangle { height: 10px; }
     Painel {
         for pasta[i] in root.pastas: Linha {
@@ -490,6 +502,7 @@ export component Janela inherits Window {
     in property <[LinhaPasta]> pastas;
     in property <[LinhaDisco]> discos;
     in property <bool> procurando-discos: true;
+    in property <string> versao;
     in property <string> resumo;
     in property <string> aviso;
     in property <bool> aviso-alerta;
@@ -523,7 +536,7 @@ export component Janela inherits Window {
     background: Cores.fundo;
     default-font-family: "Segoe UI";
     preferred-width: 580px;
-    preferred-height: 640px;
+    preferred-height: 664px; // cabe com três discos e ainda numa tela de 768
     min-width: 440px;
     min-height: 380px;
 
@@ -542,6 +555,7 @@ export component Janela inherits Window {
                     pastas: root.pastas;
                     discos: root.discos;
                     procurando-discos: root.procurando-discos;
+                    versao: root.versao;
                     alternar-pasta(i) => { root.alternar-pasta(i); }
                     escolher-disco(i) => { root.escolher-disco(i); }
                 }

@@ -1,0 +1,68 @@
+# Testa e compila o Backupper, e publica uma Release no GitHub.
+#
+# Como lançar uma versão nova:
+#   1. Mude a "version" no Cargo.toml (ex.: "1.0.0"), escreva a seção "## 1.0.0" no
+#      CHANGELOG.md (ela vira o texto da Release), compile uma vez e faça o commit
+#   2. Crie e envie a tag com o mesmo número:  git tag v1.0.0  e  git push origin v1.0.0
+#   3. Em alguns minutos, a Release aparece na página do projeto, com o .exe
+#      (tags com hífen, como v1.0.0-beta.1, saem marcadas como "Pre-release")
+#
+# Para só testar, sem publicar nada: aba Actions > "Compilar e publicar" > Run workflow.
+# O .exe fica no fim da página da execução, em "Artifacts".
+
+name: Compilar e publicar
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write  # necessário para criar a Release
+
+jobs:
+  compilar:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      # Para logo no começo se faltar algo, antes de compilar
+      - name: Conferir a versão e o CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          versao="${GITHUB_REF_NAME#v}"
+          if ! grep -qF "version = \"$versao\"" Cargo.toml; then
+            echo "::error::A tag $GITHUB_REF_NAME não bate com a version do Cargo.toml."
+            exit 1
+          fi
+          python .github/notas_da_versao.py "$versao" > "$RUNNER_TEMP/notas.md"
+
+      # O Rust já vem na máquina do GitHub; o rust-toolchain.toml diz qual variante usar
+      - name: Testar a cópia
+        run: cargo test --locked
+
+      - name: Compilar
+        run: |
+          cargo build --release --locked
+          mkdir saida
+          cp target/release/backupper.exe saida/Backupper.exe
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Backupper
+          path: saida/Backupper.exe
+
+      - name: Criar a Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Versões com hífen (v1.0.0-beta.1, v1.1.0-rc.1...) saem como "Pre-release"
+          extra=""
+          case "$GITHUB_REF_NAME" in *-*) extra="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" saida/Backupper.exe \
+            --title "Backupper $GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/notas.md" $extra

@@ -1,6 +1,6 @@
 [package]
 name = "backupper"
-version = "0.1.0"
+version = "1.0.0-beta.1" # precisa bater com a tag da Release e com o CHANGELOG.md
 edition = "2024"
 description = "Backup simples de pastas antes de formatar o PC"
 
