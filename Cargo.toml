@@ -11,8 +11,15 @@ slint = { version = "1.19", default-features = false, features = [
 ] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com",
-    "Win32_System_Diagnostics_Debug", "Win32_UI_Shell",
+    "Win32_System_Diagnostics_Debug", "Win32_System_Power", "Win32_System_SystemInformation",
+    "Win32_UI_Shell",
 ] }
+crc32fast = "1.5" # a "impressão digital" usada para conferir a cópia
+
+[features]
+# Só para desenvolver: troca as pastas e o destino reais por pastas de teste e anda devagar.
+# Uso: BACKUPPER_TESTE=<pasta> cargo run --release --features teste
+teste = []
 
 [build-dependencies]
 slint-build = "1.19"

@@ -1,0 +1,578 @@
+//! A cópia dos arquivos, em duas etapas: copiar tudo e depois reler o que foi gravado,
+//! comparando com o original.
+//!
+//! Nada aqui altera ou apaga os arquivos do usuário, e cada backup vai para uma pasta
+//! nova. Enquanto não termina, ela tem "(incompleto)" no nome: se a luz acabar no meio,
+//! ninguém a confunde com um backup pronto.
+
+use std::{
+    env,
+    fmt::Write as _,
+    fs::{self, File, FileTimes, Metadata, OpenOptions},
+    io::{self, Read, Write},
+    os::windows::fs::{FileTimesExt, MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
+
+use windows_sys::Win32::{
+    Storage::FileSystem::{FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN},
+    System::{Power::*, SystemInformation::GetLocalTime},
+};
+
+use crate::pastas::{Item, percorrer};
+
+/// O maior arquivo que cabe num disco em FAT32, formato comum em pendrives
+pub const LIMITE_FAT32: u64 = u32::MAX as u64;
+
+const INCOMPLETO: &str = " (incompleto)";
+
+#[derive(Clone)]
+pub struct Origem {
+    pub nome: &'static str,
+    pub caminho: PathBuf,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Etapa {
+    Copiando,
+    Conferindo,
+}
+
+/// Como está o backup neste instante.
+pub struct Andamento<'a> {
+    pub etapa: Etapa,
+    /// Posição, na lista de origens, da pasta da vez
+    pub pasta: usize,
+    pub arquivo: &'a Path,
+    /// Quanto desta pasta já foi feito nesta etapa
+    pub bytes_da_pasta: u64,
+}
+
+#[derive(Debug)]
+pub struct Falha {
+    pub caminho: PathBuf,
+    pub motivo: String,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Fim {
+    /// Copiou e conferiu tudo (menos o que estiver em `falhas`)
+    Conferido,
+    /// Copiou tudo, mas o usuário pulou a conferência
+    SemConferir,
+    Cancelado,
+    /// Um problema impediu de continuar
+    Interrompido(String),
+}
+
+pub struct Resultado {
+    /// A pasta do backup (None se nem deu para criá-la)
+    pub destino: Option<PathBuf>,
+    pub arquivos: u64,
+    pub bytes: u64,
+    pub na_nuvem: u64,
+    pub falhas: Vec<Falha>,
+    pub fim: Fim,
+}
+
+/// Um arquivo já copiado, à espera da conferência
+struct Copiado {
+    pasta: usize,
+    origem: PathBuf,
+    destino: PathBuf,
+    digital: u32,
+}
+
+enum Erro {
+    Cancelado,
+    Ler(io::Error),
+    Gravar(io::Error),
+}
+
+/// Faz o backup das `origens` numa pasta nova dentro de `raiz`.
+/// Ligar `parar` cancela a cópia ou, se ela já acabou, pula a conferência.
+pub fn fazer_backup(
+    origens: &[Origem],
+    raiz: &Path,
+    fat32: bool,
+    parar: &AtomicBool,
+    mut avisar: impl FnMut(Andamento),
+) -> Resultado {
+    // Impede o PC de dormir no meio do backup
+    unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+    let mut resultado = Resultado {
+        destino: None, arquivos: 0, bytes: 0, na_nuvem: 0, falhas: vec![], fim: Fim::Conferido,
+    };
+    match criar_pasta(raiz) {
+        Err(erro) => {
+            resultado.fim = Fim::Interrompido(format!("Não deu para criar a pasta do backup: {}", motivo(&erro)));
+        }
+        Ok(destino) => {
+            resultado.destino = Some(destino.clone());
+            let copiados = copiar_tudo(origens, &destino, fat32, parar, &mut avisar, &mut resultado);
+            if resultado.fim == Fim::Conferido {
+                conferir_tudo(&copiados, origens.len(), parar, &mut avisar, &mut resultado);
+            }
+            finalizar(&destino, origens, &mut resultado);
+        }
+    }
+    unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+    resultado
+}
+
+/// Ex.: "D:\Backup PC-DA-SALA 2026-12-19 16h30 (incompleto)"
+fn criar_pasta(raiz: &Path) -> io::Result<PathBuf> {
+    let pc = env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into());
+    let (data, hora) = agora();
+    for tentativa in 1.. {
+        let extra = if tentativa == 1 { String::new() } else { format!(" ({tentativa})") };
+        let nome = format!("Backup {pc} {data} {hora}{extra}");
+        if raiz.join(&nome).exists() {
+            continue;
+        }
+        let pasta = raiz.join(nome + INCOMPLETO);
+        match fs::create_dir(&pasta) {
+            Err(erro) if erro.kind() == io::ErrorKind::AlreadyExists => continue,
+            outro => return outro.map(|_| pasta),
+        }
+    }
+    unreachable!()
+}
+
+fn agora() -> (String, String) {
+    let mut t = unsafe { std::mem::zeroed() };
+    unsafe { GetLocalTime(&mut t) };
+    (format!("{}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay), format!("{:02}h{:02}", t.wHour, t.wMinute))
+}
+
+// ---------------------------------------------------------------------------
+// Etapa 1: copiar
+// ---------------------------------------------------------------------------
+fn copiar_tudo(
+    origens: &[Origem],
+    base: &Path,
+    fat32: bool,
+    parar: &AtomicBool,
+    avisar: &mut impl FnMut(Andamento),
+    resultado: &mut Resultado,
+) -> Vec<Copiado> {
+    let mut copiados = vec![];
+    let mut bloco = vec![0u8; 1024 * 1024];
+
+    for (i, origem) in origens.iter().enumerate() {
+        let alvo_da_pasta = base.join(origem.nome);
+        let mut feitos = 0;
+        percorrer(&origem.caminho, Some(base), |item| {
+            if parar.load(Relaxed) {
+                resultado.fim = Fim::Cancelado;
+                return false;
+            }
+            let (caminho, dados) = match item {
+                Item::NaNuvem => {
+                    resultado.na_nuvem += 1;
+                    return true;
+                }
+                Item::Falha(caminho, erro) => {
+                    resultado.falhas.push(Falha { caminho, motivo: motivo(&erro) });
+                    return true;
+                }
+                Item::Pasta(caminho) => {
+                    // Cria também as pastas vazias
+                    let alvo = alvo_da_pasta.join(caminho.strip_prefix(&origem.caminho).unwrap());
+                    return match fs::create_dir_all(&alvo) {
+                        Ok(()) => true,
+                        Err(erro) => falha_ao_gravar(caminho, &erro, base, resultado),
+                    };
+                }
+                Item::Arquivo(caminho, dados) => (caminho, dados),
+            };
+
+            let alvo = alvo_da_pasta.join(caminho.strip_prefix(&origem.caminho).unwrap());
+            let inicio = feitos;
+            let copia = if fat32 && dados.len() > LIMITE_FAT32 {
+                resultado.falhas.push(Falha {
+                    caminho,
+                    motivo: "tem mais de 4 GB, o limite do formato do disco (FAT32)".into(),
+                });
+                feitos = inicio + dados.len();
+                return true;
+            } else {
+                avisar(Andamento { etapa: Etapa::Copiando, pasta: i, arquivo: &caminho, bytes_da_pasta: feitos });
+                copiar_arquivo(&caminho, &alvo, &dados, &mut bloco, parar, |n| {
+                    feitos += n;
+                    avisar(Andamento { etapa: Etapa::Copiando, pasta: i, arquivo: &caminho, bytes_da_pasta: feitos });
+                })
+            };
+            match copia {
+                Ok(digital) => {
+                    resultado.arquivos += 1;
+                    resultado.bytes += feitos - inicio;
+                    copiados.push(Copiado { pasta: i, origem: caminho, destino: alvo, digital });
+                    true
+                }
+                Err(Erro::Cancelado) => {
+                    resultado.fim = Fim::Cancelado;
+                    false
+                }
+                Err(Erro::Ler(erro)) => {
+                    feitos = inicio + dados.len(); // para a barra não ficar para trás
+                    resultado.falhas.push(Falha { caminho, motivo: motivo(&erro) });
+                    true
+                }
+                Err(Erro::Gravar(erro)) => {
+                    feitos = inicio + dados.len();
+                    falha_ao_gravar(caminho, &erro, base, resultado)
+                }
+            }
+        });
+        if resultado.fim != Fim::Conferido {
+            break;
+        }
+    }
+    copiados
+}
+
+/// Anota a falha. Devolve false se não adianta continuar: o disco encheu ou sumiu.
+fn falha_ao_gravar(caminho: PathBuf, erro: &io::Error, base: &Path, resultado: &mut Resultado) -> bool {
+    let fatal = match erro.raw_os_error() {
+        Some(39 | 112) => Some("O disco de destino encheu"),
+        _ if !base.exists() => Some("O disco de destino foi desconectado"),
+        _ => None,
+    };
+    resultado.falhas.push(Falha { caminho, motivo: format!("ao gravar: {}", motivo(erro)) });
+    if let Some(texto) = fatal {
+        resultado.fim = Fim::Interrompido(texto.into());
+    }
+    fatal.is_none()
+}
+
+/// Copia um arquivo, mantendo as datas e atributos como "oculto", e devolve a impressão
+/// digital (CRC-32) do que leu. Se algo der errado, não deixa um pedaço de arquivo para trás.
+fn copiar_arquivo(
+    origem: &Path,
+    destino: &Path,
+    dados: &Metadata,
+    bloco: &mut [u8],
+    parar: &AtomicBool,
+    mut andou: impl FnMut(u64),
+) -> Result<u32, Erro> {
+    const SO_LEITURA_OCULTO_SISTEMA: u32 = 0x1 | 0x2 | 0x4;
+
+    let mut entrada = OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_SEQUENTIAL_SCAN)
+        .open(origem)
+        .map_err(Erro::Ler)?;
+    let mut saida = OpenOptions::new()
+        .write(true)
+        .create_new(true) // nunca grava por cima de um arquivo que já existe
+        .attributes(dados.file_attributes() & SO_LEITURA_OCULTO_SISTEMA)
+        .open(destino)
+        .map_err(Erro::Gravar)?;
+
+    let mut copiar = || {
+        let mut digital = crc32fast::Hasher::new();
+        loop {
+            if parar.load(Relaxed) {
+                return Err(Erro::Cancelado);
+            }
+            let lidos = ler(&mut entrada, bloco).map_err(Erro::Ler)?;
+            if lidos == 0 {
+                return Ok(digital.finalize());
+            }
+            digital.update(&bloco[..lidos]);
+            saida.write_all(&bloco[..lidos]).map_err(Erro::Gravar)?;
+            andou(lidos as u64);
+        }
+    };
+    let copia = copiar();
+    if copia.is_ok() {
+        let mut datas = FileTimes::new();
+        if let Ok(data) = dados.modified() {
+            datas = datas.set_modified(data);
+        }
+        if let Ok(data) = dados.created() {
+            datas = datas.set_created(data);
+        }
+        let _ = saida.set_times(datas); // sem a data, o conteúdo continua certo
+    }
+    drop(saida);
+    if copia.is_err() {
+        let _ = fs::remove_file(destino); // foi criado agora mesmo, por nós
+    }
+    copia
+}
+
+fn ler(arquivo: &mut File, bloco: &mut [u8]) -> io::Result<usize> {
+    loop {
+        match arquivo.read(bloco) {
+            Err(erro) if erro.kind() == io::ErrorKind::Interrupted => continue,
+            outro => return outro,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Etapa 2: conferir
+// ---------------------------------------------------------------------------
+fn conferir_tudo(
+    copiados: &[Copiado],
+    pastas: usize,
+    parar: &AtomicBool,
+    avisar: &mut impl FnMut(Andamento),
+    resultado: &mut Resultado,
+) {
+    let mut memoria = vec![Pagina([0; 4096]); 256];
+    let mut feitos = vec![0; pastas];
+    for c in copiados {
+        let andou = |n| {
+            feitos[c.pasta] += n;
+            avisar(Andamento {
+                etapa: Etapa::Conferindo, pasta: c.pasta, arquivo: &c.destino, bytes_da_pasta: feitos[c.pasta],
+            });
+        };
+        let motivo = match digital_gravada(&c.destino, &mut memoria, parar, andou) {
+            Err(Erro::Cancelado) => {
+                resultado.fim = Fim::SemConferir;
+                return;
+            }
+            Ok(digital) if digital == c.digital => continue,
+            Ok(_) => "a cópia saiu diferente do original".to_string(),
+            Err(Erro::Ler(erro) | Erro::Gravar(erro)) => {
+                format!("não deu para conferir a cópia: {}", motivo(&erro))
+            }
+        };
+        resultado.falhas.push(Falha { caminho: c.origem.clone(), motivo });
+    }
+}
+
+/// Memória alinhada em 4096 bytes, exigência do Windows para ler direto do disco
+#[derive(Clone)]
+#[repr(align(4096))]
+#[allow(dead_code)] // só é usada como bloco de bytes, em digital_gravada
+struct Pagina([u8; 4096]);
+
+/// Relê o arquivo direto do disco. Uma leitura comum poderia vir da memória do Windows e
+/// não mostraria um defeito no pendrive.
+fn digital_gravada(
+    caminho: &Path,
+    memoria: &mut [Pagina],
+    parar: &AtomicBool,
+    mut andou: impl FnMut(u64),
+) -> Result<u32, Erro> {
+    // Pagina é só um bloco de bytes: dá para ver todas como uma fatia única
+    let bloco = unsafe { std::slice::from_raw_parts_mut(memoria.as_mut_ptr() as *mut u8, memoria.len() * 4096) };
+    let mut arquivo = OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN)
+        .open(caminho)
+        .or_else(|_| File::open(caminho)) // alguns discos não aceitam a leitura direta
+        .map_err(Erro::Ler)?;
+    let mut digital = crc32fast::Hasher::new();
+    loop {
+        if parar.load(Relaxed) {
+            return Err(Erro::Cancelado);
+        }
+        let lidos = ler(&mut arquivo, bloco).map_err(Erro::Ler)?;
+        digital.update(&bloco[..lidos]);
+        andou(lidos as u64);
+        if lidos < bloco.len() {
+            return Ok(digital.finalize());
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fim
+// ---------------------------------------------------------------------------
+/// Grava o relatório e, se a cópia chegou ao fim, tira o "(incompleto)" do nome.
+fn finalizar(destino: &Path, origens: &[Origem], resultado: &mut Resultado) {
+    let _ = fs::write(destino.join("Relatório do backup.txt"), relatorio(origens, resultado));
+    if matches!(resultado.fim, Fim::Conferido | Fim::SemConferir) {
+        let nome = destino.file_name().unwrap().to_string_lossy();
+        let pronto = destino.with_file_name(nome.trim_end_matches(INCOMPLETO));
+        // Se a pasta estiver aberta em outro programa, pode não dar: fica o nome antigo
+        if fs::rename(destino, &pronto).is_ok() {
+            resultado.destino = Some(pronto);
+        }
+    }
+}
+
+fn relatorio(origens: &[Origem], resultado: &Resultado) -> String {
+    let (data, hora) = agora();
+    let situacao = match &resultado.fim {
+        Fim::Conferido => "cópia terminada e conferida",
+        Fim::SemConferir => "cópia terminada, mas NÃO conferida",
+        Fim::Cancelado => "CANCELADO antes do fim: faltam arquivos",
+        Fim::Interrompido(texto) => &format!("INTERROMPIDO: {texto}. Faltam arquivos"),
+    };
+    let mut t = format!("\u{feff}Relatório do Backupper\n\nTerminado em: {data} {hora}\nSituação: {situacao}\n");
+    let _ = writeln!(t, "Arquivos copiados: {} ({} bytes)", resultado.arquivos, resultado.bytes);
+    let _ = writeln!(t, "Falhas: {}", resultado.falhas.len());
+    if resultado.na_nuvem > 0 {
+        let _ = writeln!(t, "Arquivos que só estão no OneDrive (não copiados, continuam na nuvem): {}", resultado.na_nuvem);
+    }
+    t += "\nPastas:\n";
+    for origem in origens {
+        let _ = writeln!(t, "  {}: {}", origem.nome, origem.caminho.display());
+    }
+    if !resultado.falhas.is_empty() {
+        t += "\nO que falhou:\n";
+        for falha in &resultado.falhas {
+            let _ = writeln!(t, "  {}\n    {}", falha.caminho.display(), falha.motivo);
+        }
+    }
+    t += "\nAtalhos para outras pastas (links e junções) não são seguidos.\n";
+    t.replace('\n', "\r\n")
+}
+
+/// Explica os erros mais comuns do Windows em palavras simples.
+fn motivo(erro: &io::Error) -> String {
+    match erro.raw_os_error() {
+        Some(2 | 3) => "não foi encontrado (pode ter sido movido ou apagado)",
+        Some(5) => "o Windows negou a permissão",
+        Some(19) => "o disco está protegido contra gravação",
+        Some(23 | 483 | 1117) => "o disco não conseguiu ler (pode estar com defeito)",
+        Some(32 | 33) => "está aberto em outro programa",
+        Some(39 | 112) => "o disco está cheio",
+        Some(225 | 226) => "o antivírus bloqueou",
+        _ => return erro.to_string(),
+    }
+    .into()
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    /// Pasta temporária, apagada no fim do teste
+    struct Temp(PathBuf);
+    impl Temp {
+        fn nova(nome: &str) -> Self {
+            let pasta = env::temp_dir().join(format!("backupper-{nome}-{}", std::process::id()));
+            fs::create_dir_all(pasta.join("origem")).unwrap();
+            fs::create_dir_all(pasta.join("destino")).unwrap();
+            Temp(pasta)
+        }
+        fn origem(&self) -> PathBuf { self.0.join("origem") }
+        fn rodar(&self, parar: &AtomicBool, avisar: impl FnMut(Andamento)) -> Resultado {
+            let origens = [Origem { nome: "Documentos", caminho: self.origem() }];
+            fazer_backup(&origens, &self.0.join("destino"), false, parar, avisar)
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn copia_tudo_e_confere() {
+        let t = Temp::nova("tudo");
+        let o = t.origem();
+        fs::create_dir_all(o.join("ação/vazia")).unwrap();
+        // Tamanhos em volta dos limites de bloco (4096 bytes e 1 MB), e um arquivo vazio
+        for n in [0, 1, 4096, 4097, 1 << 20, (1 << 20) + 5] {
+            fs::write(o.join(format!("ação/{n} 日本.bin")), (0..n).map(|i| (i % 251) as u8).collect::<Vec<_>>()).unwrap();
+        }
+        let antiga = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        let oculto = OpenOptions::new().write(true).create_new(true).attributes(0x2 | 0x1).open(o.join("oculto.txt")).unwrap();
+        oculto.set_times(FileTimes::new().set_modified(antiga).set_created(antiga)).unwrap();
+        drop(oculto);
+
+        let mut etapas = vec![];
+        let r = t.rodar(&AtomicBool::new(false), |a| if etapas.last() != Some(&a.etapa) { etapas.push(a.etapa) });
+        assert_eq!((r.fim, r.arquivos), (Fim::Conferido, 7));
+        assert!(r.falhas.is_empty(), "{:?}", r.falhas);
+        assert_eq!(etapas, [Etapa::Copiando, Etapa::Conferindo]);
+
+        let destino = r.destino.unwrap();
+        assert!(!destino.to_string_lossy().contains("incompleto"));
+        assert!(destino.join("Relatório do backup.txt").exists());
+        let d = destino.join("Documentos");
+        assert!(d.join("ação/vazia").is_dir());
+        for item in fs::read_dir(o.join("ação")).unwrap().flatten().filter(|i| i.path().is_file()) {
+            assert!(fs::read(item.path()).unwrap() == fs::read(d.join("ação").join(item.file_name())).unwrap());
+        }
+        let dados = fs::metadata(d.join("oculto.txt")).unwrap();
+        assert_eq!(dados.file_attributes() & 0x7, 0x3);
+        assert_eq!((dados.modified().unwrap(), dados.created().unwrap()), (antiga, antiga));
+    }
+
+    #[test]
+    fn arquivo_em_uso_vira_falha_e_o_resto_continua() {
+        let t = Temp::nova("uso");
+        fs::write(t.origem().join("a.txt"), "a").unwrap();
+        fs::write(t.origem().join("z.txt"), "z").unwrap();
+        let _preso = OpenOptions::new().read(true).share_mode(0).open(t.origem().join("a.txt")).unwrap();
+        let r = t.rodar(&AtomicBool::new(false), |_| {});
+        assert_eq!((r.arquivos, r.falhas.len()), (1, 1));
+        assert_eq!(r.falhas[0].motivo, "está aberto em outro programa");
+        let texto = fs::read_to_string(r.destino.unwrap().join("Relatório do backup.txt")).unwrap();
+        assert!(texto.contains("a.txt") && texto.contains("Falhas: 1"));
+    }
+
+    #[test]
+    fn cancelar_deixa_a_pasta_marcada_como_incompleta() {
+        let t = Temp::nova("cancelar");
+        fs::write(t.origem().join("a.bin"), vec![7; 3 << 20]).unwrap();
+        let parar = AtomicBool::new(false);
+        let r = t.rodar(&parar, |a| if a.bytes_da_pasta > 0 { parar.store(true, Relaxed) });
+        assert_eq!((r.fim, r.arquivos), (Fim::Cancelado, 0));
+        let destino = r.destino.unwrap();
+        assert!(destino.to_string_lossy().ends_with(INCOMPLETO));
+        assert!(!destino.join("Documentos/a.bin").exists(), "sobrou um pedaço de arquivo");
+    }
+
+    #[test]
+    fn pular_a_conferencia_mantem_o_backup() {
+        let t = Temp::nova("pular");
+        fs::write(t.origem().join("a.bin"), vec![7; 3 << 20]).unwrap();
+        let parar = AtomicBool::new(false);
+        let r = t.rodar(&parar, |a| if a.etapa == Etapa::Conferindo { parar.store(true, Relaxed) });
+        assert_eq!((r.fim, r.arquivos), (Fim::SemConferir, 1));
+        assert!(r.destino.unwrap().join("Documentos/a.bin").exists());
+    }
+
+    #[test]
+    fn a_conferencia_percebe_copia_estragada() {
+        let t = Temp::nova("estragada");
+        fs::write(t.origem().join("a.bin"), vec![7; 1000]).unwrap();
+        fs::write(t.origem().join("b.bin"), vec![7; 1000]).unwrap();
+        // Estraga a primeira cópia assim que a segunda começa
+        let mut vistos = vec![];
+        let destino = t.0.join("destino");
+        let r = t.rodar(&AtomicBool::new(false), |a| {
+            if a.etapa == Etapa::Copiando && !vistos.contains(&a.arquivo.to_path_buf()) {
+                if let Some(nome) = vistos.first().and_then(|p: &PathBuf| p.file_name()) {
+                    let base = fs::read_dir(&destino).unwrap().next().unwrap().unwrap().path();
+                    fs::write(base.join("Documentos").join(nome), vec![8; 1000]).unwrap();
+                }
+                vistos.push(a.arquivo.to_path_buf());
+            }
+        });
+        assert_eq!(r.falhas.len(), 1);
+        assert_eq!(r.falhas[0].motivo, "a cópia saiu diferente do original");
+    }
+
+    #[test]
+    fn destino_dentro_da_origem_nao_copia_a_si_mesmo() {
+        let t = Temp::nova("dentro");
+        fs::write(t.origem().join("a.txt"), "a").unwrap();
+        let origens = [Origem { nome: "Downloads", caminho: t.origem() }];
+        let r = fazer_backup(&origens, &t.origem(), false, &AtomicBool::new(false), |_| {});
+        assert_eq!((r.fim, r.arquivos), (Fim::Conferido, 1));
+    }
+
+    #[test]
+    fn caminhos_muito_longos_e_backups_seguidos() {
+        let t = Temp::nova("longo");
+        let fundo = (0..8).fold(t.origem(), |p, _| p.join("pasta com um nome bem comprido para passar do limite"));
+        fs::create_dir_all(&fundo).unwrap();
+        fs::write(fundo.join("fim.txt"), "cheguei").unwrap();
+        assert!(fundo.as_os_str().len() > 260);
+        let (a, b) = (t.rodar(&AtomicBool::new(false), |_| {}), t.rodar(&AtomicBool::new(false), |_| {}));
+        assert_eq!((a.arquivos, b.arquivos, a.falhas.len() + b.falhas.len()), (1, 1, 0));
+        assert_ne!(a.destino, b.destino);
+    }
+}

@@ -17,6 +17,22 @@ export struct LinhaDisco {
     escolhido: bool,
 }
 
+export struct LinhaAndamento {
+    icone: int,
+    nome: string,
+    situacao: string,
+    feita: bool,
+    atual: bool,
+}
+
+export struct LinhaFalha {
+    nome: string,
+    motivo: string,
+}
+
+// O que a janela está mostrando
+export enum Fase { escolha, copiando, conferindo, fim }
+
 // Cores: mude aqui para trocar o visual do programa inteiro. O destaque é a cor da seta
 // do ícone, e os tons neutros partem do fundo dele (#222023).
 // Em cada linha, a primeira é a do tema escuro e a segunda a do claro (segue o Windows).
@@ -132,9 +148,10 @@ component Painel inherits Rectangle {
     }
 }
 
-component BotaoPrincipal inherits Rectangle {
+component Botao inherits Rectangle {
     in property <string> texto;
-    in property <bool> ativo;
+    in property <bool> ativo: true;
+    in property <bool> principal: true; // false: só contorno, para ações secundárias
     callback clicado;
 
     accessible-role: button;
@@ -142,12 +159,14 @@ component BotaoPrincipal inherits Rectangle {
     accessible-enabled: root.ativo;
     accessible-action-default => { if (root.ativo) { root.clicado(); } }
 
-    width: 160px;
+    min-width: 112px;
     height: 44px;
     border-radius: 10px;
-    background: !root.ativo ? Cores.linha
-        : toque.pressed ? Cores.destaque
-        : toque.has-hover ? Cores.destaque-sobre : Cores.destaque;
+    border-width: root.principal ? 0px : 1px;
+    border-color: Cores.controle;
+    background: !root.principal ? (toque.has-hover ? Cores.sobre : transparent)
+        : !root.ativo ? Cores.linha
+        : toque.has-hover && !toque.pressed ? Cores.destaque-sobre : Cores.destaque;
     animate background { duration: 120ms; }
 
     toque := TouchArea {
@@ -166,11 +185,17 @@ component BotaoPrincipal inherits Rectangle {
             return reject;
         }
     }
-    Text {
-        text: root.texto;
-        font-size: 15px;
-        font-weight: 600;
-        color: root.ativo ? Cores.no-destaque : Cores.apagado;
+    HorizontalLayout {
+        padding-left: 22px;
+        padding-right: 22px;
+        Text {
+            text: root.texto;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            font-size: 15px;
+            font-weight: 600;
+            color: !root.ativo ? Cores.apagado : root.principal ? Cores.no-destaque : Cores.texto;
+        }
     }
     if foco.has-focus: Rectangle {
         x: -4px;
@@ -183,20 +208,317 @@ component BotaoPrincipal inherits Rectangle {
     }
 }
 
+component Icone inherits VerticalLayout {
+    in property <int> qual;
+    in property <color> cor;
+    alignment: center;
+    Image {
+        width: 20px;
+        height: 20px;
+        source: Icones.lista[root.qual];
+        colorize: root.cor;
+    }
+}
+
+// Tela 1: escolher as pastas e o disco
+component Escolha inherits VerticalLayout {
+    in property <[LinhaPasta]> pastas;
+    in property <[LinhaDisco]> discos;
+    in property <bool> procurando-discos;
+    callback alternar-pasta(int);
+    callback escolher-disco(int);
+
+    Titulo { text: "O que salvar"; }
+    Rectangle { height: 10px; }
+    Painel {
+        for pasta[i] in root.pastas: Linha {
+            divisoria: i > 0;
+            accessible-role: checkbox;
+            accessible-label: pasta.nome + ", " + pasta.tamanho;
+            accessible-checkable: true;
+            accessible-checked: pasta.marcada;
+            accessible-action-default => { root.alternar-pasta(i); }
+            acionada => { root.alternar-pasta(i); }
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 4px;
+                    border-width: pasta.marcada ? 0px : 1.5px;
+                    border-color: Cores.controle;
+                    background: pasta.marcada ? Cores.destaque : transparent;
+                    if pasta.marcada: Image {
+                        width: 16px;
+                        height: 16px;
+                        source: @image-url("icones/marca.svg");
+                        colorize: Cores.no-destaque;
+                    }
+                }
+            }
+            Icone {
+                qual: pasta.icone;
+                cor: pasta.marcada ? Cores.texto : Cores.apagado;
+            }
+            NomeDetalhe {
+                nome: pasta.nome;
+                detalhe: pasta.detalhe;
+                alerta: pasta.alerta;
+            }
+            Text {
+                text: pasta.tamanho;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                font-size: 14px;
+                color: pasta.pronta && pasta.marcada ? Cores.texto : Cores.apagado;
+            }
+        }
+    }
+
+    Rectangle { height: 24px; }
+    Titulo { text: "Onde guardar"; }
+    Rectangle { height: 10px; }
+    Painel {
+        if root.discos.length == 0: Text {
+            height: 48px;
+            text: root.procurando-discos ? "Procurando discos…" : "Nenhum disco encontrado";
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            font-size: 14px;
+            color: Cores.apagado;
+        }
+        for disco[i] in root.discos: Linha {
+            divisoria: i > 0;
+            accessible-role: radio-button;
+            accessible-label: disco.nome + ", " + disco.detalhe;
+            accessible-checkable: true;
+            accessible-checked: disco.escolhido;
+            accessible-action-default => { root.escolher-disco(i); }
+            acionada => { root.escolher-disco(i); }
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 9px;
+                    border-width: disco.escolhido ? 5px : 1.5px;
+                    border-color: disco.escolhido ? Cores.destaque : Cores.controle;
+                }
+            }
+            NomeDetalhe {
+                nome: disco.nome;
+                detalhe: disco.detalhe;
+                alerta: disco.alerta;
+            }
+        }
+    }
+}
+
+// Tela 2: copiando e conferindo
+component Andamento inherits VerticalLayout {
+    in property <string> titulo;
+    in property <float> fracao;
+    in property <string> detalhe;
+    in property <string> arquivo;
+    in property <[LinhaAndamento]> pastas;
+
+    HorizontalLayout {
+        spacing: 12px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.titulo;
+            font-size: 22px;
+            font-weight: 600;
+            color: Cores.texto;
+            overflow: elide;
+        }
+        Text {
+            text: Math.floor(root.fracao * 100) + "%";
+            font-size: 22px;
+            font-weight: 600;
+            color: Cores.texto;
+        }
+    }
+    Rectangle { height: 14px; }
+    Rectangle {
+        accessible-role: progress-indicator;
+        accessible-label: root.titulo;
+        accessible-value: root.fracao * 100;
+        accessible-value-maximum: 100;
+        height: 8px;
+        border-radius: 4px;
+        background: Cores.linha;
+        if root.fracao > 0: Rectangle {
+            x: 0;
+            width: Math.max(8px, parent.width * Math.min(1, root.fracao));
+            border-radius: 4px;
+            background: Cores.destaque;
+        }
+    }
+    Rectangle { height: 12px; }
+    Text {
+        text: root.detalhe;
+        font-size: 14px;
+        color: Cores.texto;
+        overflow: elide;
+    }
+    Rectangle { height: 2px; }
+    Text {
+        text: root.arquivo;
+        font-size: 12px;
+        color: Cores.apagado;
+        overflow: elide;
+    }
+    Rectangle { height: 24px; }
+    Painel {
+        for pasta[i] in root.pastas: Rectangle {
+            height: 44px;
+            if i > 0: Rectangle {
+                x: 14px;
+                y: 0;
+                width: parent.width - 28px;
+                height: 1px;
+                background: Cores.linha;
+            }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 12px;
+                Icone {
+                    qual: pasta.icone;
+                    cor: pasta.atual || pasta.feita ? Cores.texto : Cores.apagado;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: pasta.nome;
+                    vertical-alignment: center;
+                    font-size: 14px;
+                    font-weight: pasta.atual ? 600 : 400;
+                    color: pasta.atual || pasta.feita ? Cores.texto : Cores.apagado;
+                }
+                Text {
+                    text: pasta.situacao;
+                    vertical-alignment: center;
+                    font-size: 14px;
+                    font-weight: pasta.atual ? 600 : 400;
+                    color: pasta.atual ? Cores.texto : Cores.apagado;
+                }
+            }
+        }
+    }
+}
+
+// Tela 3: como terminou
+component Resultado inherits VerticalLayout {
+    in property <string> titulo;
+    in property <string> detalhe;
+    in property <bool> sucesso;
+    in property <[LinhaFalha]> falhas;
+    in property <string> mais-falhas;
+
+    HorizontalLayout {
+        spacing: 16px;
+        VerticalLayout {
+            alignment: start;
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: 22px;
+                background: root.sucesso ? Cores.destaque : Cores.alerta;
+                Image {
+                    width: 26px;
+                    height: 26px;
+                    source: root.sucesso ? @image-url("icones/marca.svg") : @image-url("icones/atencao.svg");
+                    colorize: root.sucesso ? Cores.no-destaque : Cores.painel;
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+            Text {
+                text: root.titulo;
+                font-size: 22px;
+                font-weight: 600;
+                color: Cores.texto;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.detalhe;
+                font-size: 14px;
+                color: Cores.apagado;
+                wrap: word-wrap;
+            }
+        }
+    }
+    if root.falhas.length > 0: VerticalLayout {
+        padding-top: 24px;
+        spacing: 10px;
+        Titulo { text: "O que falhou"; }
+        Painel {
+            for falha[i] in root.falhas: Rectangle {
+                height: 48px;
+                if i > 0: Rectangle {
+                    x: 14px;
+                    y: 0;
+                    width: parent.width - 28px;
+                    height: 1px;
+                    background: Cores.linha;
+                }
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    NomeDetalhe {
+                        nome: falha.nome;
+                        detalhe: falha.motivo;
+                        alerta: true;
+                    }
+                }
+            }
+        }
+        if root.mais-falhas != "": Text {
+            text: root.mais-falhas;
+            font-size: 12px;
+            color: Cores.apagado;
+        }
+    }
+}
+
 export component Janela inherits Window {
     in property <[LinhaPasta]> pastas;
     in property <[LinhaDisco]> discos;
     in property <bool> procurando-discos: true;
     in property <string> resumo;
     in property <string> aviso;
-    in property <bool> nao-cabe;
+    in property <bool> aviso-alerta;
     in property <bool> pode-comecar;
+
+    in-out property <Fase> fase;
+    in property <string> titulo;
+    in property <string> detalhe;
+    in property <float> fracao;
+    in property <string> arquivo;
+    in property <[LinhaAndamento]> andamento;
+    in property <bool> sucesso;
+    in property <[LinhaFalha]> falhas;
+    in property <string> mais-falhas;
+    in property <bool> tem-pasta;
+
+    in-out property <bool> confirmando; // perguntando se é mesmo para cancelar
+    in-out property <bool> parando;     // já pediu para parar, esperando a cópia responder
+
+    property <bool> trabalhando: root.fase == Fase.copiando || root.fase == Fase.conferindo;
+
     callback alternar-pasta(int);
     callback escolher-disco(int);
+    callback comecar;
+    callback parar;
+    callback abrir-pasta;
+    callback voltar;
 
-    property <bool> clicou-no-teste;
-
-    title: "Backupper (teste)";
+    title: "Backupper";
     icon: @image-url("../assets/icone-pequeno.svg");
     background: Cores.fundo;
     default-font-family: "Segoe UI";
@@ -216,96 +538,26 @@ export component Janela inherits Window {
                 padding-bottom: 20px;
                 alignment: start;
 
-                Titulo { text: "O que salvar"; }
-                Rectangle { height: 10px; }
-                Painel {
-                    for pasta[i] in root.pastas: Linha {
-                        divisoria: i > 0;
-                        accessible-role: checkbox;
-                        accessible-label: pasta.nome + ", " + pasta.tamanho;
-                        accessible-checkable: true;
-                        accessible-checked: pasta.marcada;
-                        accessible-action-default => { root.alternar-pasta(i); }
-                        acionada => { root.alternar-pasta(i); }
-
-                        VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                width: 18px;
-                                height: 18px;
-                                border-radius: 4px;
-                                border-width: pasta.marcada ? 0px : 1.5px;
-                                border-color: Cores.controle;
-                                background: pasta.marcada ? Cores.destaque : transparent;
-                                if pasta.marcada: Image {
-                                    width: 16px;
-                                    height: 16px;
-                                    source: @image-url("icones/marca.svg");
-                                    colorize: Cores.no-destaque;
-                                }
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            Image {
-                                width: 20px;
-                                height: 20px;
-                                source: Icones.lista[pasta.icone];
-                                colorize: pasta.marcada ? Cores.texto : Cores.apagado;
-                            }
-                        }
-                        NomeDetalhe {
-                            nome: pasta.nome;
-                            detalhe: pasta.detalhe;
-                            alerta: pasta.alerta;
-                        }
-                        Text {
-                            text: pasta.tamanho;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                            font-size: 14px;
-                            color: pasta.pronta && pasta.marcada ? Cores.texto : Cores.apagado;
-                        }
-                    }
+                if root.fase == Fase.escolha: Escolha {
+                    pastas: root.pastas;
+                    discos: root.discos;
+                    procurando-discos: root.procurando-discos;
+                    alternar-pasta(i) => { root.alternar-pasta(i); }
+                    escolher-disco(i) => { root.escolher-disco(i); }
                 }
-
-                Rectangle { height: 24px; }
-                Titulo { text: "Onde guardar"; }
-                Rectangle { height: 10px; }
-                Painel {
-                    if root.discos.length == 0: Text {
-                        height: 48px;
-                        text: root.procurando-discos ? "Procurando discos…" : "Nenhum disco encontrado";
-                        vertical-alignment: center;
-                        horizontal-alignment: center;
-                        font-size: 14px;
-                        color: Cores.apagado;
-                    }
-                    for disco[i] in root.discos: Linha {
-                        divisoria: i > 0;
-                        accessible-role: radio-button;
-                        accessible-label: disco.nome + ", " + disco.detalhe;
-                        accessible-checkable: true;
-                        accessible-checked: disco.escolhido;
-                        accessible-action-default => { root.escolher-disco(i); }
-                        acionada => { root.escolher-disco(i); }
-
-                        VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                width: 18px;
-                                height: 18px;
-                                border-radius: 9px;
-                                border-width: disco.escolhido ? 5px : 1.5px;
-                                border-color: disco.escolhido ? Cores.destaque : Cores.controle;
-                            }
-                        }
-                        NomeDetalhe {
-                            nome: disco.nome;
-                            detalhe: disco.detalhe;
-                            alerta: disco.alerta;
-                        }
-                    }
+                if root.trabalhando: Andamento {
+                    titulo: root.titulo;
+                    fracao: root.fracao;
+                    detalhe: root.detalhe;
+                    arquivo: root.arquivo;
+                    pastas: root.andamento;
+                }
+                if root.fase == Fase.fim: Resultado {
+                    titulo: root.titulo;
+                    detalhe: root.detalhe;
+                    sucesso: root.sucesso;
+                    falhas: root.falhas;
+                    mais-falhas: root.mais-falhas;
                 }
             }
         }
@@ -327,25 +579,59 @@ export component Janela inherits Window {
                     alignment: center;
                     horizontal-stretch: 1;
                     Text {
-                        text: root.resumo;
+                        text: !root.confirmando ? root.resumo
+                            : root.fase == Fase.copiando ? "Cancelar o backup?" : "Pular a conferência?";
                         font-size: 15px;
                         font-weight: 600;
                         color: Cores.texto;
                         overflow: elide;
                     }
                     Text {
-                        text: root.clicou-no-teste ? "Janela de teste: nada foi copiado" : root.aviso;
+                        text: !root.confirmando ? root.aviso
+                            : root.fase == Fase.copiando ? "O que já foi copiado fica salvo, mas incompleto"
+                            : "O backup está copiado, mas sem a garantia de estar igual";
                         font-size: 12px;
-                        color: root.nao-cabe ? Cores.alerta : Cores.apagado;
+                        color: root.aviso-alerta ? Cores.alerta : Cores.apagado;
                         overflow: elide;
                     }
                 }
                 VerticalLayout {
                     alignment: center;
-                    BotaoPrincipal {
-                        texto: "Fazer backup";
-                        ativo: root.pode-comecar;
-                        clicado => { root.clicou-no-teste = true; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        if root.fase == Fase.escolha: Botao {
+                            texto: "Fazer backup";
+                            ativo: root.pode-comecar;
+                            clicado => { root.comecar(); }
+                        }
+                        if root.trabalhando && !root.confirmando: Botao {
+                            texto: root.parando ? "Parando…" : root.fase == Fase.copiando ? "Cancelar" : "Pular conferência";
+                            principal: false;
+                            ativo: !root.parando;
+                            clicado => { root.confirmando = true; }
+                        }
+                        if root.trabalhando && root.confirmando: Botao {
+                            texto: root.fase == Fase.copiando ? "Sim, cancelar" : "Sim, pular";
+                            principal: false;
+                            clicado => {
+                                root.confirmando = false;
+                                root.parando = true;
+                                root.parar();
+                            }
+                        }
+                        if root.trabalhando && root.confirmando: Botao {
+                            texto: "Continuar";
+                            clicado => { root.confirmando = false; }
+                        }
+                        if root.fase == Fase.fim: Botao {
+                            texto: "Voltar";
+                            principal: false;
+                            clicado => { root.voltar(); }
+                        }
+                        if root.fase == Fase.fim && root.tem-pasta: Botao {
+                            texto: "Abrir pasta";
+                            clicado => { root.abrir-pasta(); }
+                        }
                     }
                 }
             }
