@@ -199,11 +199,21 @@ fn arrumar(programas: Vec<Programa>) -> Vec<Programa> {
 
 /// Muitos repetem a versão no fim do nome, e ela já tem a própria coluna:
 /// "DJI Assistant version V2.1" -> "DJI Assistant"
+/// Também antes de um parêntese no fim: "DBeaver 26.2 (current user)" -> "DBeaver (current user)"
 fn sem_versao(nome: &str, versao: &str) -> String {
+    if let Some((antes, parentese)) = nome.rsplit_once(" (").filter(|_| nome.ends_with(')')) {
+        let limpo = sem_versao(antes, versao);
+        if limpo != antes {
+            return format!("{limpo} ({parentese}");
+        }
+    }
     let Some((inicio, fim)) = nome.rsplit_once(' ') else { return nome.into() };
     let numero = fim.trim_start_matches(['v', 'V']);
+    // Bate se um é o começo do outro, parte por parte: "12.0" bate com "12.0.1", mas
+    // "3.14.10" não bate com "3.14.10150.0"
+    let comeca = |longo: &str, curto: &str| !curto.is_empty() && (longo == curto || longo.starts_with(&format!("{curto}.")));
     // "FL Studio 2026" fica inteiro: sem ponto, o número costuma ser do nome
-    if !numero.contains('.') || !(versao.starts_with(numero) || numero.starts_with(versao) && !versao.is_empty()) {
+    if !numero.contains('.') || !(comeca(versao, numero) || comeca(numero, versao)) {
         return nome.into();
     }
     let inicio = inicio.trim_end_matches([' ', '-']);
@@ -329,6 +339,28 @@ mod testes {
             programa(Componentes, "Visual C++ (x64)", "12.0.40664.0", "Microsoft"),
             programa(Programas, "VLC", "3.0", "VideoLAN"),
         ]);
+    }
+
+    #[test]
+    fn tira_a_versao_de_antes_de_um_parentese_no_fim() {
+        let casos = [
+            ("DBeaver 26.2.3 (current user)", "26.2.3", "DBeaver (current user)"),
+            ("Java(TM) SE Development Kit 25.0.5.0.2 (64-bit)", "25.0.5.0", "Java(TM) SE Development Kit (64-bit)"),
+            ("Editor v1.2 (x64) (Beta)", "1.2", "Editor (x64) (Beta)"),
+            // O número não bate com a versão: fica inteiro
+            ("Python 3.12.0 (64-bit)", "3.12.150.0", "Python 3.12.0 (64-bit)"),
+            ("Python 3.14.10 (64-bit)", "3.14.10150.0", "Python 3.14.10 (64-bit)"),
+            ("Python 3.14.10", "3.14.10150.0", "Python 3.14.10"),
+            ("IntelliJ IDEA 2026.2.3 (User)", "262.10968.63", "IntelliJ IDEA 2026.2.3 (User)"),
+            // Sem número antes do parêntese, ou parêntese que não está no fim
+            ("Microsoft Visual Studio Code (User)", "1.99.0", "Microsoft Visual Studio Code (User)"),
+            ("Visual C++ (x64) - 12.0.40664", "12.0.40664.0", "Visual C++ (x64)"),
+            ("Programa (1.2)", "1.2", "Programa (1.2)"),
+            ("(1.2)", "1.2", "(1.2)"),
+        ];
+        for (nome, versao, esperado) in casos {
+            assert_eq!(sem_versao(nome, versao), esperado, "{nome}");
+        }
     }
 
     #[test]
