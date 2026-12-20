@@ -412,13 +412,15 @@ component LinhaDoNome inherits VerticalLayout {
     in property <string> nome;  // só a parte que dá para mudar
     in property <string> data;
     in property <string> pasta; // o nome inteiro
+    in property <bool> arquivo; // é o arquivo da lista de programas, e não a pasta do backup
+    property <string> titulo: root.arquivo ? "Nome do arquivo" : "Nome da pasta";
     in-out property <bool> editando;
     callback mudar(string);
 
     if !root.editando: Linha {
         divisoria: true;
         accessible-role: button;
-        accessible-label: "Nome da pasta: " + root.pasta + ". Mudar";
+        accessible-label: root.titulo + ": " + root.pasta + ". Mudar";
         accessible-action-default => { root.editando = true; }
         acionada => { root.editando = true; }
         VerticalLayout {
@@ -431,7 +433,7 @@ component LinhaDoNome inherits VerticalLayout {
             }
         }
         NomeDetalhe {
-            nome: "Nome da pasta";
+            nome: root.titulo;
             detalhe: root.pasta;
         }
         Text {
@@ -449,7 +451,7 @@ component LinhaDoNome inherits VerticalLayout {
         padding-right: 14px;
         spacing: 10px;
         Text {
-            text: "Backup";
+            text: root.arquivo ? "Programas de" : "Backup";
             vertical-alignment: center;
             font-size: 14px;
             color: Cores.apagado;
@@ -531,7 +533,10 @@ component Escolha inherits VerticalLayout {
     in property <string> data-do-backup;
     in property <string> nome-da-pasta;
     in-out property <bool> editando-nome;
+    in property <bool> com-lista;
+    in property <bool> so-a-lista;
     callback mudar-nome(string);
+    callback alternar-lista;
     callback alternar-pasta(int);
     callback alternar-todas;
     callback tirar-pasta(int);
@@ -640,6 +645,29 @@ component Escolha inherits VerticalLayout {
                 alerta: true;
             }
         }
+        Linha {
+            divisoria: true;
+            accessible-role: checkbox;
+            accessible-label: "Lista de programas instalados. Só os nomes";
+            accessible-checkable: true;
+            accessible-checked: root.com-lista;
+            accessible-action-default => { root.alternar-lista(); }
+            acionada => { root.alternar-lista(); }
+            Caixinha { marca: root.com-lista ? Marca.cheia : Marca.vazia; }
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 20px;
+                    height: 20px;
+                    source: @image-url("icones/lista.svg");
+                    colorize: root.com-lista ? Cores.texto : Cores.apagado;
+                }
+            }
+            NomeDetalhe {
+                nome: "Lista de programas instalados";
+                detalhe: "Só os nomes, para saber o que instalar de novo";
+            }
+        }
     }
 
     Rectangle { height: 24px; }
@@ -683,6 +711,7 @@ component Escolha inherits VerticalLayout {
             nome: root.nome-do-backup;
             data: root.data-do-backup;
             pasta: root.nome-da-pasta;
+            arquivo: root.so-a-lista;
             editando <=> root.editando-nome;
             mudar(nome) => { root.mudar-nome(nome); }
         }
@@ -944,6 +973,10 @@ export component Janela inherits Window {
     in property <string> data-do-backup;
     in property <string> nome-da-pasta;
     in-out property <bool> editando-nome;
+    in property <bool> com-lista: true; // se a lista de programas vai junto
+    in property <bool> so-a-lista; // nenhuma pasta marcada, só ela
+    in property <string> botao-comecar;
+    in property <string> botao-abrir;
     in property <string> versao-nova; // vazio se esta já é a mais nova
     in property <bool> tem-adicionadas;
     in property <string> resumo;
@@ -979,6 +1012,7 @@ export component Janela inherits Window {
     callback abrir-da-lista(int);
     callback baixar-versao-nova(string);
     callback mudar-nome(string);
+    callback alternar-lista;
     callback comecar;
     callback parar;
     callback abrir-pasta;
@@ -989,7 +1023,7 @@ export component Janela inherits Window {
     background: Cores.fundo;
     default-font-family: "Segoe UI";
     preferred-width: 580px;
-    preferred-height: 838px; // numa tela pequena, ajustar_a_tela (src/main.rs) diminui
+    preferred-height: 882px; // numa tela pequena, ajustar_a_tela (src/main.rs) diminui
     min-width: 440px;
     min-height: 380px;
 
@@ -1032,6 +1066,9 @@ export component Janela inherits Window {
                     nome-da-pasta: root.nome-da-pasta;
                     editando-nome <=> root.editando-nome;
                     mudar-nome(nome) => { root.mudar-nome(nome); }
+                    com-lista: root.com-lista;
+                    so-a-lista: root.so-a-lista;
+                    alternar-lista => { root.alternar-lista(); }
                     alternar-pasta(i) => { root.alternar-pasta(i); }
                     alternar-todas => { root.alternar-todas(); }
                     tirar-pasta(i) => { root.tirar-pasta(i); }
@@ -1098,7 +1135,7 @@ export component Janela inherits Window {
                     HorizontalLayout {
                         spacing: 10px;
                         if root.fase == Fase.escolha: Botao {
-                            texto: "Fazer backup";
+                            texto: root.botao-comecar;
                             ativo: root.pode-comecar;
                             clicado => { root.comecar(); }
                         }
@@ -1127,7 +1164,7 @@ export component Janela inherits Window {
                             clicado => { root.voltar(); }
                         }
                         if root.fase == Fase.fim && root.tem-pasta: Botao {
-                            texto: "Abrir pasta";
+                            texto: root.botao-abrir;
                             clicado => { root.abrir-pasta(); }
                         }
                     }

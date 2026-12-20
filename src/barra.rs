@@ -132,7 +132,7 @@ fn hwnd(janela: &slint::Window) -> Option<HWND> {
 #[cfg(test)]
 mod testes {
     use super::*;
-    use crate::copia::Falha;
+    use crate::copia::{Falha, Lista};
 
     #[test]
     fn as_duas_etapas_dividem_a_mesma_barra() {
@@ -155,7 +155,7 @@ mod testes {
         let fim = |fim, falhas: usize| {
             let falha = |_| Falha { caminho: "a.txt".into(), motivo: "está aberto".into() };
             do_fim(&Resultado {
-                destino: None, arquivos: 0, bytes: 0, na_nuvem: 0, lista_de_programas: true,
+                destino: None, arquivos: 0, bytes: 0, na_nuvem: 0, lista: Lista::NaoPedida,
                 falhas: (0..falhas).map(falha).collect(), fim,
             })
         };

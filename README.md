@@ -44,7 +44,7 @@ Cada backup vai para uma pasta nova, com o nome do PC, a data e a hora. Para tro
 - **Confere a cópia**: relê tudo o que gravou e compara com o original
 - **Mostra o que falhou** e por quê, sem parar por causa de um arquivo com problema
 - **Deixa um relatório** na pasta do backup
-- **Lista os programas instalados**, para você saber o que instalar de novo (os programas em si não são copiados)
+- **Lista os programas instalados**, para você saber o que instalar de novo (os programas em si não são copiados). Dá para salvar só a lista, desmarcando todas as pastas
 - **Avisa quando sai uma versão nova**, com um link para baixar
 - **Não mexe nos seus arquivos** e nunca grava por cima de outro backup
 

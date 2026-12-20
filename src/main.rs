@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use copia::{Andamento, Aviso, Etapa, Fim, Origem, Resultado};
+use copia::{Andamento, Aviso, Etapa, Fim, Lista, Origem, Pedido, Resultado};
 use discos::Disco;
 use pastas::{Medida, Recusa, nome_de};
 use windows_sys::Win32::{
@@ -47,6 +47,8 @@ const FALHAS_NO_ANDAMENTO: usize = 3;
 const ICONE_DE_PASTA: i32 = 6;
 /// Quantas falhas cabem na tela (o relatório tem todas)
 const MAXIMO_DE_FALHAS: usize = 100;
+
+const TIRAR_COM_SEGURANCA: &str = " Antes de tirar o pendrive, use “Remover hardware com segurança”.";
 
 /// De onde veio uma pasta da lista
 #[derive(Clone, Copy, PartialEq)]
@@ -95,6 +97,16 @@ struct Backup {
     resultado: Option<Resultado>,
 }
 
+/// Quando o usuário quer só a lista de programas, sem copiar nenhuma pasta
+#[derive(Default)]
+enum SoALista {
+    #[default]
+    Nao,
+    Salvando,
+    /// O arquivo e quantos programas há nele, ou por que não deu
+    Pronta(Result<(PathBuf, usize), String>),
+}
+
 #[derive(Default)]
 struct Estado {
     pastas: Vec<Pasta>,
@@ -111,6 +123,9 @@ struct Estado {
     destino: Option<char>,
     escolheu_destino: bool, // se foi o usuário, não trocamos por outra sugestão
     backup: Option<Backup>,
+    /// Se o usuário desmarcou a lista de programas instalados
+    sem_lista: bool,
+    so_a_lista: SoALista,
 }
 
 impl Estado {
@@ -177,6 +192,11 @@ impl Estado {
     /// As pastas que serão copiadas: as marcadas, menos as que já vão junto com outra
     fn a_copiar(&self) -> Vec<(usize, &Pasta)> {
         self.pastas.iter().enumerate().filter(|(i, p)| p.marcada && self.vai_junto_com(*i).is_none()).collect()
+    }
+
+    /// Se só a lista de programas será salva, sem copiar nada
+    fn quer_so_a_lista(&self) -> bool {
+        !self.sem_lista && !self.pastas.iter().any(|p| p.marcada)
     }
 
     /// Se todas as que aparecem na tela serão salvas
@@ -248,6 +268,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }));
     let alternar_todas = ao_mudar(|estado, _| estado.alternar_todas());
     janela.on_alternar_todas(move || alternar_todas(0));
+    let alternar_lista = ao_mudar(|estado, _| estado.sem_lista = !estado.sem_lista);
+    janela.on_alternar_lista(move || alternar_lista(0));
     janela.on_tirar_pasta(ao_mudar(|estado, id| {
         estado.pastas.retain(|p| p.id != id as u32 || p.grupo != Grupo::Adicionada);
     }));
@@ -283,13 +305,20 @@ fn main() -> Result<(), slint::PlatformError> {
     let e = comum.clone();
     janela.on_abrir_pasta(move || {
         let estado = e.lock().unwrap();
+        if let SoALista::Pronta(Ok((arquivo, _))) = &estado.so_a_lista {
+            pastas::abrir(arquivo); // no Bloco de Notas
+        }
         if let Some(pasta) = estado.backup.as_ref().and_then(|b| b.resultado.as_ref()?.destino.as_ref()) {
             pastas::abrir(pasta);
         }
     });
     let (fraca, e) = (janela.as_weak(), comum.clone());
     janela.on_voltar(move || {
-        e.lock().unwrap().backup = None;
+        {
+            let mut estado = e.lock().unwrap();
+            estado.backup = None;
+            estado.so_a_lista = SoALista::Nao;
+        }
         ler_em_segundo_plano(&fraca, &e); // os tamanhos e o espaço livre mudaram
     });
 
@@ -391,7 +420,7 @@ fn escolher_pastas(fraca: &Fraca, comum: &EstadoComum) {
 
 /// Abre a janela no tamanho ideal ou, se a tela for pequena, no que couber, e no centro.
 fn ajustar_a_tela(janela: &Janela) {
-    const IDEAL: (f32, f32) = (580.0, 838.0); // cabe tudo: três discos e o aviso de versão nova
+    const IDEAL: (f32, f32) = (580.0, 882.0); // cabe tudo: três discos e o aviso de versão nova
     const BARRA_DE_TITULO: f32 = 40.0;
     let mut area = RECT::default();
     let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut area as *mut _ as _, 0) };
@@ -483,6 +512,21 @@ fn comecar(fraca: &Fraca, comum: &EstadoComum, parar: &Arc<AtomicBool>) {
         Some(teste) => teste.join("destino"),
         None => PathBuf::from(format!("{}:\\", disco.letra)),
     };
+    if estado.quer_so_a_lista() {
+        if matches!(estado.so_a_lista, SoALista::Nao) {
+            estado.so_a_lista = SoALista::Salvando;
+            mostrar(&fraca.unwrap(), &estado);
+            drop(estado);
+            let (fraca, comum) = (fraca.clone(), comum.clone());
+            thread::spawn(move || {
+                let pronta = copia::salvar_so_a_lista(&raiz, &nome);
+                comum.lock().unwrap().so_a_lista = SoALista::Pronta(pronta);
+                redesenhar(&fraca, &comum);
+            });
+        }
+        return;
+    }
+    let lista = !estado.sem_lista;
     let a_copiar = estado.a_copiar();
     let origens: Vec<Origem> =
         a_copiar.iter().map(|(_, p)| Origem { nome: p.nome.clone(), caminho: p.caminho.clone() }).collect();
@@ -510,7 +554,8 @@ fn comecar(fraca: &Fraca, comum: &EstadoComum, parar: &Arc<AtomicBool>) {
     let (fraca, comum, parar) = (fraca.clone(), comum.clone(), parar.clone());
     thread::spawn(move || {
         let mut ultimo = Instant::now() - INTERVALO;
-        let resultado = copia::fazer_backup(&origens, &raiz, &nome, fat32, &parar, |aviso| {
+        let pedido = Pedido { origens: &origens, raiz: &raiz, nome: &nome, lista, fat32 };
+        let resultado = copia::fazer_backup(&pedido, &parar, |aviso| {
             let andamento = match aviso {
                 Aviso::Andamento(andamento) => andamento,
                 Aviso::Arquivo { etapa, caminho, bytes, falha } => {
@@ -597,6 +642,7 @@ impl Backup {
 // ---------------------------------------------------------------------------
 fn mostrar(janela: &Janela, estado: &Estado) {
     let fase = match &estado.backup {
+        None if matches!(estado.so_a_lista, SoALista::Pronta(_)) => Fase::Fim,
         None => Fase::Escolha,
         Some(Backup { resultado: Some(_), .. }) => Fase::Fim,
         Some(Backup { etapa: Etapa::Copiando, .. }) => Fase::Copiando,
@@ -614,7 +660,10 @@ fn mostrar(janela: &Janela, estado: &Estado) {
         }
     }
     match &estado.backup {
-        None => mostrar_escolha(janela, estado),
+        None => match &estado.so_a_lista {
+            SoALista::Pronta(lista) => mostrar_lista_salva(janela, estado, lista),
+            _ => mostrar_escolha(janela, estado),
+        },
         Some(backup) => match &backup.resultado {
             None => {
                 barra::mostrar(janela.window(), barra::andamento(backup.etapa, backup.feitos(), backup.total()));
@@ -689,19 +738,34 @@ fn mostrar_escolha(janela: &Janela, estado: &Estado) {
     janela.set_procurando_discos(estado.discos.is_none());
     janela.set_nome_do_backup(copia::limpar_nome(&estado.nome).into());
     janela.set_data_do_backup(copia::agora().0.into());
-    janela.set_nome_da_pasta(copia::nome_da_pasta(&estado.nome).into());
+    janela.set_so_a_lista(estado.quer_so_a_lista());
+    janela.set_nome_da_pasta(if estado.quer_so_a_lista() {
+        copia::nome_do_arquivo(&estado.nome).into()
+    } else {
+        copia::nome_da_pasta(&estado.nome).into()
+    });
 
     let marcadas: Vec<&Pasta> = estado.a_copiar().into_iter().map(|(_, p)| p).collect();
     let total: u64 = marcadas.iter().map(|p| p.medida.bytes).sum();
     let maior = marcadas.iter().map(|p| p.medida.maior).max().unwrap_or(0);
     let contando = marcadas.iter().any(|p| !p.pronta);
 
+    let so_a_lista = estado.quer_so_a_lista();
+    janela.set_com_lista(!estado.sem_lista);
+    janela.set_botao_comecar(if so_a_lista { "Salvar lista" } else { "Fazer backup" }.into());
+
     let mut alerta = false;
     let mut pode_comecar = false;
     let aviso = match estado.disco_de_destino() {
-        _ if marcadas.is_empty() => "Marque pelo menos uma para continuar".to_string(),
+        _ if marcadas.is_empty() && !so_a_lista => "Marque pelo menos uma para continuar".to_string(),
         None if estado.discos.is_none() => "Procurando discos…".into(),
         None => "Conecte um HD externo ou pendrive".into(),
+        // Em destaque, para ninguém achar que está fazendo um backup dos arquivos
+        Some(_) if so_a_lista => {
+            alerta = true;
+            pode_comecar = matches!(estado.so_a_lista, SoALista::Nao);
+            "Nenhuma pasta será copiada".into()
+        }
         Some(d) if total > d.livre => {
             alerta = true;
             format!("Não cabe em {}: faltam {}", d.letra, tamanho(total - d.livre))
@@ -717,7 +781,9 @@ fn mostrar_escolha(janela: &Janela, estado: &Estado) {
             }
         }
     };
-    janela.set_resumo(if marcadas.is_empty() {
+    janela.set_resumo(if so_a_lista {
+        "Só a lista de programas".into()
+    } else if marcadas.is_empty() {
         "Nenhuma pasta marcada".into()
     } else {
         format!("{}, {}", quantos(marcadas.len() as u64, "pasta", "pastas"), tamanho(total)).into()
@@ -830,8 +896,15 @@ fn mostrar_resultado(janela: &Janela, estado: &Estado, r: &Resultado) {
             quantos(r.na_nuvem, "arquivo está", "arquivos estão")
         );
     }
+    if matches!(r.fim, Fim::Conferido | Fim::SemConferir) {
+        texto += match r.lista {
+            Lista::NaoPedida => "",
+            Lista::Gravada => " A lista dos programas instalados também está na pasta.",
+            Lista::Falhou => " Não deu para fazer a lista dos programas instalados.",
+        };
+    }
     if r.fim == Fim::Conferido && estado.disco_de_destino().is_some_and(|d| d.removivel) {
-        texto += " Antes de tirar o pendrive, use “Remover hardware com segurança”.";
+        texto += TIRAR_COM_SEGURANCA;
     }
     janela.set_titulo(titulo.into());
     janela.set_detalhe(texto.into());
@@ -854,9 +927,35 @@ fn mostrar_resultado(janela: &Janela, estado: &Estado, r: &Resultado) {
 
     let nome = r.destino.as_ref().and_then(|d| d.file_name()).unwrap_or_default();
     // Sem o disco, não há pasta para abrir
+    janela.set_botao_abrir("Abrir pasta".into());
     janela.set_tem_pasta(r.destino.is_some() && !matches!(r.fim, Fim::Desconectado(_)));
     janela.set_resumo(if r.destino.is_some() { "Pasta do backup" } else { "Nada foi salvo" }.into());
     janela.set_aviso(nome.to_string_lossy().as_ref().into());
+    janela.set_aviso_alerta(false);
+}
+
+/// A tela final de quem salvou só a lista de programas, sem copiar nenhuma pasta
+fn mostrar_lista_salva(janela: &Janela, estado: &Estado, lista: &Result<(PathBuf, usize), String>) {
+    let (titulo, mut texto, arquivo) = match lista {
+        Ok((arquivo, n)) => (
+            "Lista salva",
+            format!("{}. Nenhum arquivo seu foi copiado.", quantos(*n as u64, "programa", "programas")),
+            nome_de(arquivo),
+        ),
+        Err(motivo) => ("Não deu para salvar a lista", format!("O motivo: {motivo}."), String::new()),
+    };
+    if lista.is_ok() && estado.disco_de_destino().is_some_and(|d| d.removivel) {
+        texto += TIRAR_COM_SEGURANCA;
+    }
+    janela.set_titulo(titulo.into());
+    janela.set_detalhe(texto.into());
+    janela.set_sucesso(lista.is_ok());
+    atualizar(&janela.get_falhas(), vec![]);
+    janela.set_mais_falhas(Default::default());
+    janela.set_botao_abrir("Abrir lista".into());
+    janela.set_tem_pasta(lista.is_ok());
+    janela.set_resumo(if lista.is_ok() { "Lista de programas" } else { "Nada foi salvo" }.into());
+    janela.set_aviso(arquivo.into());
     janela.set_aviso_alerta(false);
 }
 
@@ -911,5 +1010,21 @@ fn tempo_restante(segundos: f64) -> String {
         0 | 1 => "Falta menos de 1 min".into(),
         2..60 => format!("Faltam cerca de {minutos} min"),
         _ => format!("Faltam cerca de {} h {:02} min", minutos / 60, minutos % 60),
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn so_a_lista_e_salva_quando_nenhuma_pasta_esta_marcada() {
+        let mut estado = Estado::default();
+        estado.acrescentar("Documentos".into(), r"Q:\Documentos".into(), 1, Grupo::Padrao, true);
+        assert!(!estado.quer_so_a_lista());
+        estado.alternar_todas(); // desmarca as pastas, mas não a lista
+        assert!(estado.quer_so_a_lista());
+        estado.sem_lista = true;
+        assert!(!estado.quer_so_a_lista());
     }
 }

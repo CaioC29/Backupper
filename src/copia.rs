@@ -39,6 +39,19 @@ pub struct Origem {
     pub caminho: PathBuf,
 }
 
+/// O que o usuário pediu para salvar, e onde.
+pub struct Pedido<'a> {
+    pub origens: &'a [Origem],
+    /// A pasta do backup é criada aqui dentro
+    pub raiz: &'a Path,
+    /// O nome escolhido para o backup. Vazio: o do PC
+    pub nome: &'a str,
+    /// Se a lista de programas instalados vai junto
+    pub lista: bool,
+    /// Se o disco não aceita arquivos de mais de 4 GB
+    pub fat32: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Etapa {
     Copiando,
@@ -70,6 +83,14 @@ pub struct Falha {
     pub motivo: String,
 }
 
+/// O que houve com a lista de programas instalados
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Lista {
+    NaoPedida,
+    Gravada,
+    Falhou,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Fim {
     /// Copiou e conferiu tudo (menos o que estiver em `falhas`)
@@ -89,8 +110,7 @@ pub struct Resultado {
     pub arquivos: u64,
     pub bytes: u64,
     pub na_nuvem: u64,
-    /// Se a lista dos programas instalados foi gravada
-    pub lista_de_programas: bool,
+    pub lista: Lista,
     pub falhas: Vec<Falha>,
     pub fim: Fim,
 }
@@ -110,20 +130,18 @@ enum Erro {
     Gravar(io::Error),
 }
 
-/// Faz o backup das `origens` numa pasta nova dentro de `raiz`, com o `nome` escolhido.
+/// Faz o backup numa pasta nova.
 /// Ligar `parar` cancela a cópia ou, se ela já acabou, pula a conferência.
 pub fn fazer_backup(
-    origens: &[Origem],
-    raiz: &Path,
-    nome: &str,
-    fat32: bool,
+    pedido: &Pedido,
     parar: &AtomicBool,
     mut avisar: impl FnMut(Aviso),
 ) -> Resultado {
+    let &Pedido { origens, raiz, nome, fat32, .. } = pedido;
     // Impede o PC de dormir no meio do backup
     unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
     let mut resultado = Resultado {
-        destino: None, arquivos: 0, bytes: 0, na_nuvem: 0, lista_de_programas: false, falhas: vec![], fim: Fim::Conferido,
+        destino: None, arquivos: 0, bytes: 0, na_nuvem: 0, lista: Lista::NaoPedida, falhas: vec![], fim: Fim::Conferido,
     };
     match criar_pasta(raiz, nome) {
         Err(erro) => {
@@ -132,7 +150,11 @@ pub fn fazer_backup(
         Ok(destino) => {
             resultado.destino = Some(destino.clone());
             // Logo no começo: fica salva mesmo que o backup pare no meio
-            resultado.lista_de_programas = listar_programas(&destino);
+            resultado.lista = match pedido.lista {
+                false => Lista::NaoPedida,
+                true if listar_programas(&destino) => Lista::Gravada,
+                true => Lista::Falhou,
+            };
             let copiados = copiar_tudo(origens, &destino, fat32, parar, &mut avisar, &mut resultado);
             if resultado.fim == Fim::Conferido {
                 conferir_tudo(&copiados, &destino, origens.len(), parar, &mut avisar, &mut resultado);
@@ -161,6 +183,35 @@ pub fn limpar_nome(nome: &str) -> String {
 /// O nome da pasta do backup, sem a hora, que só é conhecida no começo da cópia
 pub fn nome_da_pasta(nome: &str) -> String {
     format!("Backup {} {}", limpar_nome(nome), agora().0)
+}
+
+/// O mesmo, para o arquivo de quem salva só a lista de programas
+pub fn nome_do_arquivo(nome: &str) -> String {
+    format!("Programas de {} {}", limpar_nome(nome), agora().0)
+}
+
+/// Salva só a lista de programas, num arquivo solto dentro de `raiz`. Devolve o arquivo e
+/// quantos programas há nele ou, se não deu, o motivo.
+pub fn salvar_so_a_lista(raiz: &Path, nome: &str) -> Result<(PathBuf, usize), String> {
+    let lista = programas::instalados().ok_or("o Windows não deixou ler os programas")?;
+    let (data, hora) = agora();
+    let texto = programas::texto(&nome_do_pc(), &data, &lista);
+    for tentativa in 1.. {
+        let extra = if tentativa == 1 { String::new() } else { format!(" ({tentativa})") };
+        let arquivo = raiz.join(format!("{} {hora}{extra}.txt", nome_do_arquivo(nome)));
+        // create_new: nunca grava por cima de um arquivo que já existe
+        let mut saida = match OpenOptions::new().write(true).create_new(true).open(&arquivo) {
+            Err(erro) if erro.kind() == io::ErrorKind::AlreadyExists => continue,
+            outro => outro.map_err(|erro| motivo(&erro))?,
+        };
+        if let Err(erro) = saida.write_all(texto.as_bytes()).and_then(|_| saida.sync_all()) {
+            drop(saida);
+            let _ = fs::remove_file(&arquivo); // foi criado agora mesmo, por nós
+            return Err(motivo(&erro));
+        }
+        return Ok((arquivo, lista.len()));
+    }
+    unreachable!()
 }
 
 /// Grava a lista dos programas instalados. Devolve false se não deu, o que não para o backup.
@@ -504,7 +555,7 @@ fn relatorio(origens: &[Origem], resultado: &Resultado) -> String {
     if resultado.na_nuvem > 0 {
         let _ = writeln!(t, "Arquivos que só estão no OneDrive (não copiados, continuam na nuvem): {}", resultado.na_nuvem);
     }
-    if !resultado.lista_de_programas {
+    if resultado.lista == Lista::Falhou {
         t += "Não deu para fazer a lista de programas instalados\n";
     }
     t += "\nPastas:\n";
@@ -542,6 +593,10 @@ mod testes {
     use super::*;
     use std::time::{Duration, SystemTime};
 
+    fn pedido<'a>(origens: &'a [Origem], raiz: &'a Path) -> Pedido<'a> {
+        Pedido { origens, raiz, nome: "", lista: true, fat32: false }
+    }
+
     /// Pasta temporária, apagada no fim do teste
     struct Temp(PathBuf);
     impl Temp {
@@ -554,7 +609,7 @@ mod testes {
         fn origem(&self) -> PathBuf { self.0.join("origem") }
         fn rodar(&self, parar: &AtomicBool, mut avisar: impl FnMut(Andamento)) -> Resultado {
             let origens = [Origem { nome: "Documentos".into(), caminho: self.origem() }];
-            fazer_backup(&origens, &self.0.join("destino"), "", false, parar, |aviso| {
+            fazer_backup(&pedido(&origens, &self.0.join("destino")), parar, |aviso| {
                 if let Aviso::Andamento(andamento) = aviso {
                     avisar(andamento);
                 }
@@ -662,7 +717,7 @@ mod testes {
         }
         let origens = [Origem { nome: "Documentos".into(), caminho: t.origem() }];
         let destino = t.0.join("destino");
-        let r = fazer_backup(&origens, &destino, "", false, &AtomicBool::new(false), |aviso| {
+        let r = fazer_backup(&pedido(&origens, &destino), &AtomicBool::new(false), |aviso| {
             if matches!(aviso, Aviso::Arquivo { etapa, .. } if etapa == etapa_do_sumico) {
                 let _ = fs::remove_dir_all(&destino);
             }
@@ -697,7 +752,7 @@ mod testes {
         let _preso = OpenOptions::new().read(true).share_mode(0).open(t.origem().join("preso.txt")).unwrap();
         let origens = [Origem { nome: "Documentos".into(), caminho: t.origem() }];
         let mut vistos = vec![];
-        fazer_backup(&origens, &t.0.join("destino"), "", false, &AtomicBool::new(false), |aviso| {
+        fazer_backup(&pedido(&origens, &t.0.join("destino")), &AtomicBool::new(false), |aviso| {
             if let Aviso::Arquivo { etapa, caminho, bytes, falha } = aviso {
                 let nome = caminho.file_name().unwrap().to_string_lossy().to_string();
                 vistos.push((etapa, nome, bytes, falha.is_some()));
@@ -715,7 +770,10 @@ mod testes {
         let t = Temp::nova("nome");
         fs::write(t.origem().join("a.txt"), "a").unwrap();
         let origens = [Origem { nome: "Documentos".into(), caminho: t.origem() }];
-        let rodar = |nome| fazer_backup(&origens, &t.0.join("destino"), nome, false, &AtomicBool::new(false), |_| {});
+        let raiz = t.0.join("destino");
+        let rodar = |nome| {
+            fazer_backup(&Pedido { nome, ..pedido(&origens, &raiz) }, &AtomicBool::new(false), |_| {})
+        };
         let destino = rodar(" Notebook: da Ana ").destino.unwrap();
         let pasta = destino.file_name().unwrap().to_string_lossy().to_string();
         assert!(pasta.starts_with(&format!("Backup Notebook da Ana {}", agora().0)), "{pasta}");
@@ -733,12 +791,40 @@ mod testes {
         // Mesmo cancelando no primeiro arquivo, ela já está lá
         let parar = AtomicBool::new(false);
         let r = t.rodar(&parar, |_| parar.store(true, Relaxed));
-        assert_eq!((&r.fim, r.lista_de_programas), (&Fim::Cancelado, true));
+        assert_eq!((&r.fim, r.lista), (&Fim::Cancelado, Lista::Gravada));
         let lista = fs::read_to_string(r.destino.as_ref().unwrap().join("Programas instalados.txt")).unwrap();
         assert!(lista.contains(&nome_do_pc()));
         // Se não der para fazer a lista, o relatório avisa
         assert!(!relatorio(&[], &r).contains("lista de programas"));
-        assert!(relatorio(&[], &Resultado { lista_de_programas: false, ..r }).contains("lista de programas"));
+        assert!(relatorio(&[], &Resultado { lista: Lista::Falhou, ..r }).contains("lista de programas"));
+    }
+
+    #[test]
+    fn sem_pedir_a_lista_ela_nao_e_feita() {
+        let t = Temp::nova("sem-lista");
+        fs::write(t.origem().join("a.txt"), "a").unwrap();
+        let origens = [Origem { nome: "Documentos".into(), caminho: t.origem() }];
+        let raiz = t.0.join("destino");
+        let r = fazer_backup(&Pedido { lista: false, ..pedido(&origens, &raiz) }, &AtomicBool::new(false), |_| {});
+        assert_eq!((&r.fim, r.lista), (&Fim::Conferido, Lista::NaoPedida));
+        assert!(!r.destino.as_ref().unwrap().join("Programas instalados.txt").exists());
+        assert!(!relatorio(&[], &r).contains("lista de programas"));
+    }
+
+    #[test]
+    fn so_a_lista_vira_um_arquivo_solto_e_nunca_grava_por_cima() {
+        let t = Temp::nova("so-lista");
+        let raiz = t.0.join("destino");
+        let (arquivo, quantos) = salvar_so_a_lista(&raiz, "Notebook da Ana").unwrap();
+        let (outro, _) = salvar_so_a_lista(&raiz, "Notebook da Ana").unwrap();
+        assert_ne!(arquivo, outro);
+        let nome = arquivo.file_name().unwrap().to_string_lossy().to_string();
+        assert!(nome.starts_with(&format!("Programas de Notebook da Ana {}", agora().0)) && nome.ends_with(".txt"), "{nome}");
+        assert!(fs::read_to_string(&arquivo).unwrap().contains("NÃO foram copiados"));
+        assert!(quantos > 0);
+        // Nada que pareça um backup
+        assert!(fs::read_dir(&raiz).unwrap().flatten().all(|i| i.path().is_file()));
+        assert!(salvar_so_a_lista(&t.0.join("sumiu"), "").is_err());
     }
 
     #[test]
@@ -758,7 +844,7 @@ mod testes {
         let t = Temp::nova("dentro");
         fs::write(t.origem().join("a.txt"), "a").unwrap();
         let origens = [Origem { nome: "Downloads".into(), caminho: t.origem() }];
-        let r = fazer_backup(&origens, &t.origem(), "", false, &AtomicBool::new(false), |_| {});
+        let r = fazer_backup(&pedido(&origens, &t.origem()), &AtomicBool::new(false), |_| {});
         assert_eq!((r.fim, r.arquivos), (Fim::Conferido, 1));
     }
 
