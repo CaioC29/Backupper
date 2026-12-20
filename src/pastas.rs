@@ -1,17 +1,24 @@
 //! As pastas do usuário: onde ficam e quanto ocupam.
 
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs::{self, Metadata},
     io,
-    os::windows::{ffi::OsStringExt, fs::MetadataExt},
-    path::{Path, PathBuf},
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::MetadataExt,
+    },
+    path::{Component, Path, PathBuf},
     ptr,
 };
 
 use windows_sys::{
-    Win32::{System::Com::CoTaskMemFree, UI::Shell::*},
+    Win32::{
+        System::Com::CoTaskMemFree,
+        UI::{Shell::*, WindowsAndMessaging::SW_SHOWNORMAL},
+    },
     core::GUID,
+    w,
 };
 
 /// Nome na tela e o código que o Windows usa para cada pasta. A posição na lista é
@@ -25,16 +32,24 @@ const PASTAS: [(&str, GUID); 6] = [
     ("Músicas", FOLDERID_Music),
 ];
 
-pub fn do_usuario() -> Vec<(&'static str, PathBuf)> {
+/// A posição em PASTAS (que é a do ícone), o nome e o caminho das que existem neste PC
+pub fn do_usuario() -> Vec<(usize, &'static str, PathBuf)> {
     let onde = |nome: &str, id| match pasta_de_teste() {
         Some(teste) => Some(teste.join(nome)),
         None => caminho(id),
     };
     PASTAS
         .iter()
-        .filter_map(|(nome, id)| Some((*nome, onde(nome, id)?)))
-        .filter(|(_, caminho)| caminho.is_dir())
+        .enumerate()
+        .filter_map(|(i, (nome, id))| Some((i, *nome, onde(nome, id)?)))
+        .filter(|(_, _, caminho)| caminho.is_dir())
         .collect()
+}
+
+/// Abre uma pasta no Explorer, ou um endereço da internet no navegador.
+pub fn abrir(alvo: impl AsRef<OsStr>) {
+    let alvo: Vec<u16> = alvo.as_ref().encode_wide().chain([0]).collect();
+    unsafe { ShellExecuteW(ptr::null_mut(), w!("open"), alvo.as_ptr(), ptr::null(), ptr::null(), SW_SHOWNORMAL) };
 }
 
 /// Só existe quando compilado com `--features teste` (veja Cargo.toml)
@@ -121,13 +136,14 @@ pub struct Medida {
     pub maior: u64,
 }
 
-/// Soma o tamanho de tudo que há na pasta. `avisar` recebe a soma parcial a cada
-/// pasta lida, para a tela mostrar o número crescendo.
-pub fn medir(raiz: &Path, mut avisar: impl FnMut(Medida)) -> Medida {
+/// Soma o tamanho de tudo que há na pasta. `avisar` recebe a soma parcial a cada pasta
+/// lida, para a tela mostrar o número crescendo, e devolve false para desistir da medição.
+pub fn medir(raiz: &Path, mut avisar: impl FnMut(Medida) -> bool) -> Option<Medida> {
     let mut medida = Medida::default();
+    let mut continuar = true;
     percorrer(raiz, None, |item| {
         match item {
-            Item::Pasta(_) => avisar(medida),
+            Item::Pasta(_) => continuar = avisar(medida),
             Item::Arquivo(_, dados) => {
                 medida.bytes += dados.len();
                 medida.maior = medida.maior.max(dados.len());
@@ -135,7 +151,148 @@ pub fn medir(raiz: &Path, mut avisar: impl FnMut(Medida)) -> Medida {
             Item::NaNuvem => {}
             Item::Falha(..) => medida.falhas += 1,
         }
-        true
+        continuar
     });
-    medida
+    continuar.then_some(medida)
+}
+
+// ---------------------------------------------------------------------------
+// Outras pastas, além das do usuário
+// ---------------------------------------------------------------------------
+/// Pastas na raiz do disco do Windows que não são do sistema nem de fabricantes: no PC de
+/// outra pessoa, é fácil formatar sem saber que elas existem.
+pub fn encontrar_na_raiz() -> Vec<PathBuf> {
+    const IGNORAR: [&str; 24] = [
+        "windows", "windows.old", "program files", "program files (x86)", "programdata", "users",
+        "perflogs", "recovery", "documents and settings", "msocache", "config.msi", "inetpub", "esd",
+        "intel", "amd", "nvidia", "msi", "dell", "hp", "swsetup", "drivers", "xboxgames",
+        "windowsapps", "onedrivetemp",
+    ];
+    const OCULTA_OU_SISTEMA: u32 = 0x2 | 0x4;
+
+    let raiz = match pasta_de_teste() {
+        Some(teste) => teste.join("raiz"),
+        None => PathBuf::from(disco_do_sistema()),
+    };
+    let mut achadas: Vec<PathBuf> = fs::read_dir(raiz)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|item| {
+            let nome = item.file_name().to_string_lossy().to_lowercase();
+            !nome.starts_with('$') && !IGNORAR.contains(&nome.as_str())
+        })
+        .filter(|item| {
+            item.metadata().is_ok_and(|d| {
+                d.is_dir() && !d.is_symlink() && d.file_attributes() & OCULTA_OU_SISTEMA == 0
+            })
+        })
+        .map(|item| item.path())
+        .filter(|pasta| fs::read_dir(pasta).is_ok_and(|mut itens| itens.next().is_some())) // não vazia
+        .collect();
+    achadas.sort_by_key(|p| p.to_string_lossy().to_lowercase());
+    achadas
+}
+
+/// Ex.: "C:\"
+pub fn disco_do_sistema() -> String {
+    std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()) + "\\"
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Recusa {
+    /// Posição, na lista, da pasta que é a mesma
+    JaEsta(usize),
+    Motivo(String),
+}
+
+/// Diz se a pasta `nova` pode entrar na lista, que traz a `chave` de cada uma.
+pub fn aceitar(nova: &Path, lista: &[&Path]) -> Result<(), Recusa> {
+    let recusar = |texto: &str| Err(Recusa::Motivo(texto.into()));
+    let nova = chave(nova);
+    if nova.components().all(|c| !matches!(c, Component::Normal(_))) {
+        return recusar("Escolha uma pasta de dentro do disco, não o disco inteiro");
+    }
+    if std::env::var_os("SystemRoot").is_some_and(|w| nova.starts_with(chave(Path::new(&w)))) {
+        return recusar("A pasta do Windows não precisa de backup: ela volta ao reinstalar");
+    }
+    match lista.iter().position(|outra| *outra == nova) {
+        Some(i) => Err(Recusa::JaEsta(i)),
+        None => Ok(()),
+    }
+}
+
+/// Se a pasta `i` está dentro de outra que está marcada, devolve a posição desta: a de
+/// dentro já vai junto, e copiá-la de novo seria um desperdício. A lista traz a `chave` de
+/// cada pasta e se ela está marcada.
+pub fn vai_junto_com(i: usize, lista: &[(&Path, bool)]) -> Option<usize> {
+    let (pasta, _) = lista[i];
+    (0..lista.len())
+        .filter(|&j| lista[j].1 && lista[j].0 != pasta && pasta.starts_with(lista[j].0))
+        .min_by_key(|&j| lista[j].0.components().count()) // a mais de fora
+}
+
+/// O caminho numa forma que dá para comparar: sem atalhos e sem diferença de maiúsculas.
+pub fn chave(caminho: &Path) -> PathBuf {
+    let real = fs::canonicalize(caminho).unwrap_or_else(|_| caminho.to_path_buf());
+    let texto = real.to_string_lossy().to_lowercase();
+    PathBuf::from(texto.strip_prefix(r"\\?\").map(String::from).unwrap_or(texto))
+}
+
+pub fn nome_de(pasta: &Path) -> String {
+    pasta.file_name().unwrap_or(pasta.as_os_str()).to_string_lossy().into()
+}
+
+/// O nome da pasta ou, se já houver outra igual, "Nome (2)", "Nome (3)"...
+/// No backup, cada pasta da lista vira uma pasta com esse nome.
+pub fn nome_livre(pasta: &Path, usados: &[&str]) -> String {
+    let nome = nome_de(pasta);
+    let livre = |n: &String| !usados.iter().any(|u| u.to_lowercase() == n.to_lowercase());
+    if livre(&nome) {
+        return nome;
+    }
+    (2..).map(|i| format!("{nome} ({i})")).find(livre).unwrap()
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn so_aceita_pastas_que_fazem_sentido() {
+        let lista = [Path::new(r"q:\users\ana\pictures"), Path::new(r"q:\trabalho")];
+        let testar = |p: &str| aceitar(Path::new(p), &lista);
+        for boa in [r"Q:\Fotos", r"Q:\Trabalho 2", r"Q:\Users\Ana\Pictures\Screenshots", r"Q:\Users\Ana"] {
+            assert_eq!(testar(boa), Ok(()), "{boa}");
+        }
+        assert_eq!(testar(r"Q:\TRABALHO\"), Err(Recusa::JaEsta(1)));
+        for ruim in [r"Q:\", r"C:\Windows\System32", r"C:\"] {
+            assert!(matches!(testar(ruim), Err(Recusa::Motivo(_))), "{ruim}");
+        }
+    }
+
+    #[test]
+    fn pasta_de_dentro_vai_junto_so_se_a_de_fora_estiver_marcada() {
+        let (ana, imagens, prints) =
+            (Path::new(r"q:\ana"), Path::new(r"q:\ana\imagens"), Path::new(r"q:\ana\imagens\prints"));
+        let outra = Path::new(r"q:\ana\imagens 2"); // começa igual, mas é outra pasta
+        let lista = |a, i, p| [(ana, a), (imagens, i), (prints, p), (outra, true)];
+        assert_eq!(vai_junto_com(2, &lista(false, false, true)), None);
+        assert_eq!(vai_junto_com(2, &lista(false, true, true)), Some(1));
+        assert_eq!(vai_junto_com(2, &lista(true, true, false)), Some(0));
+        assert_eq!(vai_junto_com(1, &lista(false, true, true)), None); // a de fora não depende da de dentro
+        assert_eq!(vai_junto_com(3, &lista(false, true, true)), None);
+    }
+
+    #[test]
+    fn nomes_repetidos_ganham_numero() {
+        let usados = ["Documentos", "Trabalho", "Trabalho (2)"];
+        assert_eq!(nome_livre(Path::new(r"D:\Fotos"), &usados), "Fotos");
+        assert_eq!(nome_livre(Path::new(r"D:\trabalho"), &usados), "trabalho (3)");
+    }
+
+    #[test]
+    fn a_medicao_pode_ser_interrompida() {
+        assert!(medir(&std::env::temp_dir(), |_| false).is_none());
+    }
 }

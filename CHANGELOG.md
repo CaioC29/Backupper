@@ -6,6 +6,20 @@ Como usar: antes de lançar uma versão, crie uma seção no topo com o título
 texto da seção para a página da Release. Escreva para quem usa o programa.
 -->
 
+## 1.0.0-beta.2
+
+### Novidades
+
+- **Adicionar pasta:** salve qualquer pasta do PC, além das seis que já vêm na lista. Também dá para salvar só algumas pastas de dentro de Imagens, por exemplo: desmarque Imagens e adicione as que quiser. O X tira da lista, sem apagar nada.
+- **Outras pastas em `C:\`:** um grupo que mostra as pastas fora do comum que o programa achar ali, para você não formatar sem saber que elas existem.
+- **Todas as pastas:** uma caixinha marca ou desmarca a lista inteira de uma vez.
+- **Abrir no Explorer:** um botão em cada linha abre a pasta, para você ver o que há dentro antes de decidir.
+- **Aviso de versão nova:** quando sair uma atualização, um link aparece no canto da janela. O programa não se atualiza sozinho.
+
+### Melhorias
+
+- A janela abre no centro e se ajusta a telas pequenas.
+
 ## 1.0.0-beta.1
 
 Primeira versão de teste do Backupper, o sucessor do [BackupScript](https://github.com/CaioC29/BackupScript).

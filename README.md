@@ -28,7 +28,7 @@ O programa é gratuito e não tem uma assinatura digital paga, então o Windows 
 ## Como usar
 
 1. Conecte o pendrive ou HD externo. Ele aparece na lista em alguns segundos.
-2. Desmarque as pastas que não quer salvar.
+2. Marque as pastas que quer salvar. Em **Adicionar pasta…**, escolha outras que não estejam na lista.
 3. Confira o disco em **Onde guardar** e clique em **Fazer backup**.
 4. No fim, veja se algo falhou e clique em **Abrir pasta** para conferir os arquivos.
 
@@ -37,10 +37,12 @@ Cada backup vai para uma pasta nova, com o nome do PC, a data e a hora.
 ## O que ele faz
 
 - **Encontra as pastas certas**, mesmo que o OneDrive ou você as tenha mudado de lugar
+- **Mostra as pastas esquecidas** em `C:\`, para você não formatar sem saber que elas existem
 - **Mostra o tamanho** de cada pasta e avisa se não couber no disco
 - **Confere a cópia**: relê tudo o que gravou e compara com o original
 - **Mostra o que falhou** e por quê, sem parar por causa de um arquivo com problema
 - **Deixa um relatório** na pasta do backup
+- **Avisa quando sai uma versão nova**, com um link para baixar
 - **Não mexe nos seus arquivos** e nunca grava por cima de outro backup
 
 ## Bom saber
@@ -48,7 +50,7 @@ Cada backup vai para uma pasta nova, com o nome do PC, a data e a hora.
 - Se o backup for cancelado ou interrompido, a pasta fica com **(incompleto)** no nome.
 - Arquivos que estão só na nuvem do OneDrive não são copiados. O programa avisa quantos são.
 - Muitos pendrives usam o formato FAT32, que não aceita arquivos de mais de 4 GB. O programa avisa quando isso acontecer. Formatar o pendrive em exFAT resolve, mas apaga o que há nele.
-- Só são salvas as pastas da lista. Programas, jogos, senhas do navegador e arquivos guardados em outros lugares ficam de fora.
+- Só são salvas as pastas marcadas na lista. Programas, jogos instalados e senhas do navegador ficam de fora.
 
 As novidades de cada versão estão no [CHANGELOG](CHANGELOG.md). Se encontrar algum problema, [abra uma issue](https://github.com/CaioC29/Backupper/issues).
 

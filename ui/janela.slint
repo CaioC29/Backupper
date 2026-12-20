@@ -1,13 +1,19 @@
 import { Palette, ScrollView } from "std-widgets.slint";
 
+// Como está uma caixinha. "parcial" só existe na de todas as pastas; "junto" é a da pasta
+// que está dentro de outra já marcada
+export enum Marca { vazia, parcial, cheia, junto }
+
 export struct LinhaPasta {
+    id: int,
     icone: int,
     nome: string,
     detalhe: string,
     alerta: bool,
     tamanho: string,
     pronta: bool,
-    marcada: bool,
+    marca: Marca,
+    adicionada: bool, // pode ser tirada da lista
 }
 
 export struct LinhaDisco {
@@ -46,6 +52,7 @@ global Cores {
     out property <color> texto: escuro ? #f5f2f4 : #222023;
     out property <color> apagado: escuro ? #aea7b0 : #645d63;     // textos secundários
     out property <color> destaque: #e65050;
+    out property <color> destaque-texto: escuro ? #f06a66 : #b93434; // o destaque em textos pequenos
     out property <color> destaque-sobre: #f06a66;                 // botão com o mouse em cima
     out property <color> no-destaque: #1a0b0c;                    // texto em cima do destaque
     // Avisos e erros ficam em âmbar: em vermelho, pareceriam só mais um destaque
@@ -61,20 +68,23 @@ global Icones {
         @image-url("icones/imagens.svg"),
         @image-url("icones/videos.svg"),
         @image-url("icones/musicas.svg"),
+        @image-url("icones/pasta.svg"), // ICONE_DE_PASTA em src/main.rs
     ];
 }
 
 // Uma linha clicável inteira, que também funciona com Tab e Espaço
 component Linha inherits Rectangle {
     in property <bool> divisoria;
+    in property <bool> clicavel: true;
     callback acionada;
+    callback apagada; // tecla Delete
 
-    height: 48px;
-    background: toque.has-hover ? Cores.sobre : transparent;
+    height: 44px;
+    background: root.clicavel && toque.has-hover ? Cores.sobre : transparent;
     animate background { duration: 120ms; }
 
     toque := TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: root.clicavel ? pointer : default;
         clicked => { root.acionada(); }
     }
     foco := FocusScope {
@@ -82,6 +92,10 @@ component Linha inherits Rectangle {
         key-pressed(evento) => {
             if (evento.text == " " || evento.text == "\n") {
                 root.acionada();
+                return accept;
+            }
+            if (evento.text == Key.Delete) {
+                root.apagada();
                 return accept;
             }
             return reject;
@@ -108,6 +122,92 @@ component Linha inherits Rectangle {
         border-width: 2px;
         border-radius: 8px;
         border-color: Cores.destaque;
+    }
+}
+
+component Caixinha inherits VerticalLayout {
+    in property <Marca> marca;
+    alignment: center;
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        border-width: root.marca == Marca.vazia ? 1.5px : 0px;
+        border-color: Cores.controle;
+        background: root.marca == Marca.vazia ? transparent : root.marca == Marca.junto ? Cores.linha : Cores.destaque;
+        if root.marca != Marca.vazia: Image {
+            width: 16px;
+            height: 16px;
+            source: root.marca == Marca.cheia ? @image-url("icones/marca.svg") : @image-url("icones/traco.svg");
+            colorize: root.marca == Marca.junto ? Cores.apagado : Cores.no-destaque;
+        }
+    }
+}
+
+// Um botão só com ícone, no fim de uma linha. `dica` avisa o texto que explica o botão
+// enquanto o mouse está em cima, e "" quando ele sai.
+component BotaoIcone inherits VerticalLayout {
+    in property <image> icone;
+    in property <string> texto;
+    callback clicado;
+    callback dica(string);
+    alignment: center;
+    Rectangle {
+        accessible-role: button;
+        accessible-label: root.texto;
+        accessible-action-default => { root.clicado(); }
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+        background: toque.has-hover ? Cores.linha : transparent;
+        toque := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicado(); }
+            changed has-hover => { root.dica(self.has-hover ? root.texto : ""); }
+        }
+        Image {
+            width: 16px;
+            height: 16px;
+            source: root.icone;
+            colorize: toque.has-hover ? Cores.texto : Cores.apagado;
+        }
+    }
+}
+
+// Um texto que se comporta como link
+component Link inherits Rectangle {
+    in property <string> texto;
+    callback clicado;
+    accessible-role: button;
+    accessible-label: root.texto;
+    accessible-action-default => { root.clicado(); }
+    border-radius: 4px;
+    border-width: foco.has-focus ? 2px : 0px;
+    border-color: Cores.destaque;
+    toque := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicado(); }
+    }
+    foco := FocusScope {
+        focus-on-click: false;
+        key-pressed(evento) => {
+            if (evento.text == " " || evento.text == "\n") {
+                root.clicado();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        Text {
+            text: root.texto;
+            vertical-alignment: center;
+            font-size: 13px;
+            font-weight: 600;
+            color: toque.has-hover ? Cores.texto : Cores.destaque-texto;
+        }
     }
 }
 
@@ -220,13 +320,86 @@ component Icone inherits VerticalLayout {
     }
 }
 
+component LinhaDePasta inherits Linha {
+    in property <LinhaPasta> pasta;
+    in property <length> recuo;         // para as que ficam dentro de um grupo
+    in property <bool> guardar-lugar;   // deixa o espaço do X, para os tamanhos ficarem alinhados
+    callback alternar;
+    callback tirar;
+    callback abrir;
+    property <string> dica-abrir;
+    property <string> dica-tirar;
+    property <string> dica: root.dica-abrir != "" ? root.dica-abrir : root.dica-tirar;
+
+    divisoria: true;
+    clicavel: root.pasta.marca != Marca.junto;
+    accessible-role: checkbox;
+    accessible-label: root.pasta.nome + ", " + root.pasta.tamanho;
+    accessible-checkable: true;
+    accessible-checked: root.pasta.marca != Marca.vazia;
+    accessible-action-default => { root.alternar(); }
+    acionada => { root.alternar(); }
+    apagada => { root.tirar(); }
+
+    if root.recuo > 0: Rectangle { width: root.recuo - 12px; }
+    Caixinha { marca: root.pasta.marca; }
+    Icone {
+        qual: root.pasta.icone;
+        cor: root.pasta.marca == Marca.cheia ? Cores.texto : Cores.apagado;
+    }
+    NomeDetalhe {
+        nome: root.pasta.nome;
+        detalhe: root.dica != "" ? root.dica : root.pasta.detalhe;
+        alerta: root.pasta.alerta && root.dica == "";
+    }
+    Text {
+        text: root.pasta.tamanho;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+        font-size: 14px;
+        color: root.pasta.pronta && root.pasta.marca == Marca.cheia ? Cores.texto : Cores.apagado;
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        BotaoIcone {
+            icone: @image-url("icones/abrir.svg");
+            texto: "Abrir no Explorer";
+            clicado => { root.abrir(); }
+            dica(texto) => { root.dica-abrir = texto; }
+        }
+        if root.pasta.adicionada: BotaoIcone {
+            icone: @image-url("icones/fechar.svg");
+            texto: "Tirar da lista (não apaga nada)";
+            clicado => { root.tirar(); }
+            dica(texto) => { root.dica-tirar = texto; }
+        }
+        if root.guardar-lugar && !root.pasta.adicionada: Rectangle { width: 28px; }
+    }
+}
+
 // Tela 1: escolher as pastas e o disco
 component Escolha inherits VerticalLayout {
     in property <[LinhaPasta]> pastas;
     in property <[LinhaDisco]> discos;
     in property <bool> procurando-discos;
     in property <string> versao;
+    in property <string> versao-nova;
+    in property <bool> tem-adicionadas;
+    in property <Marca> todas;
+    in property <string> recado;
+    in property <[LinhaPasta]> encontradas;
+    in property <bool> tem-encontradas;
+    in property <bool> grupo-aberto;
+    in property <string> grupo-titulo;
+    in property <string> grupo-detalhe;
+    in property <bool> escolhendo;
     callback alternar-pasta(int);
+    callback alternar-todas;
+    callback tirar-pasta(int);
+    callback adicionar-pasta;
+    callback alternar-grupo;
+    callback abrir-da-lista(int);
+    callback baixar-versao-nova(string);
     callback escolher-disco(int);
 
     HorizontalLayout {
@@ -234,7 +407,11 @@ component Escolha inherits VerticalLayout {
             horizontal-stretch: 1;
             text: "O que salvar";
         }
-        Text {
+        if root.versao-nova != "": Link {
+            texto: "Baixar a " + root.versao-nova;
+            clicado => { root.baixar-versao-nova(root.versao-nova); }
+        }
+        if root.versao-nova == "": Text {
             text: root.versao;
             vertical-alignment: center;
             font-size: 12px;
@@ -243,47 +420,90 @@ component Escolha inherits VerticalLayout {
     }
     Rectangle { height: 10px; }
     Painel {
-        for pasta[i] in root.pastas: Linha {
-            divisoria: i > 0;
+        Linha {
+            height: 38px;
             accessible-role: checkbox;
-            accessible-label: pasta.nome + ", " + pasta.tamanho;
+            accessible-label: "Todas as pastas";
             accessible-checkable: true;
-            accessible-checked: pasta.marcada;
-            accessible-action-default => { root.alternar-pasta(i); }
-            acionada => { root.alternar-pasta(i); }
-
+            accessible-checked: root.todas == Marca.cheia;
+            accessible-action-default => { root.alternar-todas(); }
+            acionada => { root.alternar-todas(); }
+            Caixinha { marca: root.todas; }
+            Text {
+                horizontal-stretch: 1;
+                text: "Todas as pastas";
+                vertical-alignment: center;
+                font-size: 14px;
+                color: Cores.apagado;
+            }
+        }
+        for pasta in root.pastas: LinhaDePasta {
+            pasta: pasta;
+            guardar-lugar: root.tem-adicionadas;
+            alternar => { root.alternar-pasta(pasta.id); }
+            tirar => { root.tirar-pasta(pasta.id); }
+            abrir => { root.abrir-da-lista(pasta.id); }
+        }
+        if root.tem-encontradas: Linha {
+            divisoria: true;
+            accessible-role: button;
+            accessible-label: root.grupo-titulo + ". " + root.grupo-detalhe;
+            accessible-expandable: true;
+            accessible-expanded: root.grupo-aberto;
+            accessible-action-default => { root.alternar-grupo(); }
+            acionada => { root.alternar-grupo(); }
             VerticalLayout {
                 alignment: center;
-                Rectangle {
+                Image {
                     width: 18px;
                     height: 18px;
-                    border-radius: 4px;
-                    border-width: pasta.marcada ? 0px : 1.5px;
-                    border-color: Cores.controle;
-                    background: pasta.marcada ? Cores.destaque : transparent;
-                    if pasta.marcada: Image {
-                        width: 16px;
-                        height: 16px;
-                        source: @image-url("icones/marca.svg");
-                        colorize: Cores.no-destaque;
-                    }
+                    source: root.grupo-aberto ? @image-url("icones/aberto.svg") : @image-url("icones/fechado.svg");
+                    colorize: Cores.apagado;
                 }
             }
             Icone {
-                qual: pasta.icone;
-                cor: pasta.marcada ? Cores.texto : Cores.apagado;
+                qual: 6;
+                cor: Cores.apagado;
             }
             NomeDetalhe {
-                nome: pasta.nome;
-                detalhe: pasta.detalhe;
-                alerta: pasta.alerta;
+                nome: root.grupo-titulo;
+                detalhe: root.grupo-detalhe;
             }
-            Text {
-                text: pasta.tamanho;
+        }
+        for pasta in root.encontradas: LinhaDePasta {
+            pasta: pasta;
+            recuo: 30px;
+            guardar-lugar: root.tem-adicionadas;
+            alternar => { root.alternar-pasta(pasta.id); }
+            abrir => { root.abrir-da-lista(pasta.id); }
+        }
+        Linha {
+            divisoria: true;
+            accessible-role: button;
+            accessible-label: "Adicionar pasta";
+            accessible-action-default => { if (!root.escolhendo) { root.adicionar-pasta(); } }
+            acionada => { if (!root.escolhendo) { root.adicionar-pasta(); } }
+            Rectangle { width: 18px; }
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 20px;
+                    height: 20px;
+                    source: @image-url("icones/mais.svg");
+                    colorize: Cores.destaque;
+                }
+            }
+            if root.recado == "": Text {
+                horizontal-stretch: 1;
+                text: "Adicionar pasta…";
                 vertical-alignment: center;
-                horizontal-alignment: right;
                 font-size: 14px;
-                color: pasta.pronta && pasta.marcada ? Cores.texto : Cores.apagado;
+                color: Cores.texto;
+            }
+            if root.recado != "": NomeDetalhe {
+                nome: "Adicionar pasta…";
+                detalhe: root.recado;
+                alerta: true;
             }
         }
     }
@@ -502,7 +722,17 @@ export component Janela inherits Window {
     in property <[LinhaPasta]> pastas;
     in property <[LinhaDisco]> discos;
     in property <bool> procurando-discos: true;
+    in property <Marca> todas;
+    in property <string> recado;            // por que uma pasta não pôde ser adicionada
+    in property <[LinhaPasta]> encontradas; // as de C:\, só quando o grupo está aberto
+    in property <bool> tem-encontradas;
+    in property <bool> grupo-aberto;
+    in property <string> grupo-titulo;
+    in property <string> grupo-detalhe;
+    in-out property <bool> escolhendo;      // a janela de escolher pasta está aberta
     in property <string> versao;
+    in property <string> versao-nova; // vazio se esta já é a mais nova
+    in property <bool> tem-adicionadas;
     in property <string> resumo;
     in property <string> aviso;
     in property <bool> aviso-alerta;
@@ -526,6 +756,12 @@ export component Janela inherits Window {
 
     callback alternar-pasta(int);
     callback escolher-disco(int);
+    callback alternar-todas;
+    callback tirar-pasta(int);
+    callback adicionar-pasta;
+    callback alternar-grupo;
+    callback abrir-da-lista(int);
+    callback baixar-versao-nova(string);
     callback comecar;
     callback parar;
     callback abrir-pasta;
@@ -536,7 +772,7 @@ export component Janela inherits Window {
     background: Cores.fundo;
     default-font-family: "Segoe UI";
     preferred-width: 580px;
-    preferred-height: 664px; // cabe com três discos e ainda numa tela de 768
+    preferred-height: 742px; // numa tela pequena, ajustar_a_tela (src/main.rs) diminui
     min-width: 440px;
     min-height: 380px;
 
@@ -556,7 +792,23 @@ export component Janela inherits Window {
                     discos: root.discos;
                     procurando-discos: root.procurando-discos;
                     versao: root.versao;
+                    versao-nova: root.versao-nova;
+                    tem-adicionadas: root.tem-adicionadas;
+                    abrir-da-lista(i) => { root.abrir-da-lista(i); }
+                    baixar-versao-nova(versao) => { root.baixar-versao-nova(versao); }
+                    todas: root.todas;
+                    recado: root.recado;
+                    encontradas: root.encontradas;
+                    tem-encontradas: root.tem-encontradas;
+                    grupo-aberto: root.grupo-aberto;
+                    grupo-titulo: root.grupo-titulo;
+                    grupo-detalhe: root.grupo-detalhe;
+                    escolhendo: root.escolhendo;
                     alternar-pasta(i) => { root.alternar-pasta(i); }
+                    alternar-todas => { root.alternar-todas(); }
+                    tirar-pasta(i) => { root.tirar-pasta(i); }
+                    adicionar-pasta => { root.adicionar-pasta(); }
+                    alternar-grupo => { root.alternar-grupo(); }
                     escolher-disco(i) => { root.escolher-disco(i); }
                 }
                 if root.trabalhando: Andamento {

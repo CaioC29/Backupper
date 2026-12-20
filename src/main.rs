@@ -8,11 +8,11 @@
 mod copia;
 mod discos;
 mod pastas;
+mod versoes;
 
 use std::{
     collections::VecDeque,
-    path::PathBuf,
-    process::Command,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -23,19 +23,47 @@ use std::{
 
 use copia::{Etapa, Fim, Origem, Resultado};
 use discos::Disco;
-use pastas::Medida;
+use pastas::{Medida, Recusa};
+use windows_sys::Win32::{
+    Foundation::RECT,
+    UI::{
+        HiDpi::GetDpiForSystem,
+        WindowsAndMessaging::{SPI_GETWORKAREA, SystemParametersInfoW},
+    },
+};
+
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
 
 slint::include_modules!();
 
 /// De quanto em quanto tempo a tela é atualizada durante os trabalhos longos
 const INTERVALO: Duration = Duration::from_millis(150);
+/// Posição do ícone de pasta comum em `Icones.lista` (ui/janela.slint)
+const ICONE_DE_PASTA: i32 = 6;
 /// Quantas falhas cabem na tela (o relatório tem todas)
 const MAXIMO_DE_FALHAS: usize = 100;
 
+/// De onde veio uma pasta da lista
+#[derive(Clone, Copy, PartialEq)]
+enum Grupo {
+    /// Uma das seis do Windows
+    Padrao,
+    /// Foi o usuário que acrescentou, então ele também pode tirar da lista
+    Adicionada,
+    /// O programa achou em C:\. Fica no grupo "Outras pastas", que abre e fecha
+    Encontrada,
+}
+
 struct Pasta {
-    nome: &'static str,
+    /// Não muda, ao contrário da posição na lista
+    id: u32,
+    nome: String,
     caminho: PathBuf,
+    /// O caminho na forma usada para comparar com outros (veja pastas::chave)
+    chave: PathBuf,
+    /// Posição em `Icones.lista` (ui/janela.slint)
+    icone: i32,
+    grupo: Grupo,
     medida: Medida,
     pronta: bool,
     marcada: bool,
@@ -58,6 +86,12 @@ struct Backup {
 #[derive(Default)]
 struct Estado {
     pastas: Vec<Pasta>,
+    proximo_id: u32,
+    medindo: bool, // se já há uma thread medindo as pastas
+    /// Se o grupo das pastas encontradas em C:\ está aberto
+    grupo_aberto: bool,
+    /// Por que a última pasta escolhida não entrou na lista
+    recado: Option<String>,
     discos: Option<Vec<Disco>>, // None: ainda procurando
     letras: u32,                // discos que existiam na última busca
     destino: Option<char>,
@@ -66,6 +100,89 @@ struct Estado {
 }
 
 impl Estado {
+    fn acrescentar(&mut self, nome: String, caminho: PathBuf, icone: i32, grupo: Grupo, marcada: bool) {
+        let id = self.proximo_id;
+        self.proximo_id += 1;
+        let chave = pastas::chave(&caminho);
+        self.pastas.push(Pasta {
+            id, nome, caminho, chave, icone, grupo, marcada, medida: Medida::default(), pronta: false,
+        });
+    }
+
+    /// Põe na lista uma pasta fora das seis do Windows, se ela fizer sentido.
+    fn adicionar(&mut self, caminho: PathBuf) {
+        match pastas::aceitar(&caminho, &self.chaves()) {
+            Ok(()) => {
+                let usados: Vec<&str> = self.pastas.iter().map(|p| p.nome.as_str()).collect();
+                let nome = pastas::nome_livre(&caminho, &usados);
+                self.acrescentar(nome, caminho, ICONE_DE_PASTA, Grupo::Adicionada, true);
+                if let Some(de_fora) = self.vai_junto_com(self.pastas.len() - 1) {
+                    self.recado = Some(format!("Para salvar só uma parte, desmarque {}", self.pastas[de_fora].nome));
+                }
+            }
+            Err(Recusa::JaEsta(i)) => {
+                self.recado = Some(format!("{} já está na lista", self.pastas[i].nome));
+                self.pastas[i].marcada = true;
+                self.grupo_aberto |= self.pastas[i].grupo == Grupo::Encontrada; // para ele vê-la
+            }
+            Err(Recusa::Motivo(texto)) => self.recado = Some(texto),
+        }
+    }
+
+    /// Atualiza o grupo das pastas encontradas em C:\, sem perder o que já foi marcado
+    fn por_encontradas(&mut self, caminhos: Vec<PathBuf>) {
+        self.pastas.retain(|p| p.grupo != Grupo::Encontrada || caminhos.contains(&p.caminho));
+        for caminho in caminhos {
+            if pastas::aceitar(&caminho, &self.chaves()).is_ok() {
+                let usados: Vec<&str> = self.pastas.iter().map(|p| p.nome.as_str()).collect();
+                let nome = pastas::nome_livre(&caminho, &usados);
+                self.acrescentar(nome, caminho, ICONE_DE_PASTA, Grupo::Encontrada, false);
+            }
+        }
+    }
+
+    fn posicao(&self, id: i32) -> Option<usize> {
+        self.pastas.iter().position(|p| p.id == id as u32)
+    }
+
+    /// Se a pasta aparece na tela (as encontradas somem com o grupo fechado)
+    fn visivel(&self, pasta: &Pasta) -> bool {
+        pasta.grupo != Grupo::Encontrada || self.grupo_aberto
+    }
+
+    fn chaves(&self) -> Vec<&Path> {
+        self.pastas.iter().map(|p| p.chave.as_path()).collect()
+    }
+
+    /// A pasta marcada que contém a pasta `i`, se houver
+    fn vai_junto_com(&self, i: usize) -> Option<usize> {
+        let lista: Vec<_> = self.pastas.iter().map(|p| (p.chave.as_path(), p.marcada)).collect();
+        pastas::vai_junto_com(i, &lista)
+    }
+
+    /// As pastas que serão copiadas: as marcadas, menos as que já vão junto com outra
+    fn a_copiar(&self) -> Vec<(usize, &Pasta)> {
+        self.pastas.iter().enumerate().filter(|(i, p)| p.marcada && self.vai_junto_com(*i).is_none()).collect()
+    }
+
+    /// Se todas as que aparecem na tela serão salvas
+    fn tudo_marcado(&self) -> bool {
+        let salva = |(i, p): (usize, &Pasta)| p.marcada || !self.visivel(p) || self.vai_junto_com(i).is_some();
+        self.pastas.iter().enumerate().all(salva)
+    }
+
+    /// Marca tudo o que aparece na tela ou, se já estiver marcado, desmarca tudo. Uma pasta
+    /// do grupo fechado nunca é marcada assim: o usuário não veria que ela está indo.
+    fn alternar_todas(&mut self) {
+        let marcar = !self.tudo_marcado();
+        let grupo_aberto = self.grupo_aberto;
+        for pasta in &mut self.pastas {
+            if !marcar || pasta.grupo != Grupo::Encontrada || grupo_aberto {
+                pasta.marcada = marcar;
+            }
+        }
+    }
+
     fn disco_de_destino(&self) -> Option<&Disco> {
         self.discos.as_ref()?.iter().find(|d| Some(d.letra) == self.destino)
     }
@@ -80,34 +197,57 @@ type Fraca = slint::Weak<Janela>;
 fn main() -> Result<(), slint::PlatformError> {
     let janela = Janela::new()?;
     let comum = EstadoComum::default();
-    comum.lock().unwrap().pastas = pastas::do_usuario()
-        .into_iter()
-        .map(|(nome, caminho)| Pasta { nome, caminho, medida: Medida::default(), pronta: false, marcada: true })
-        .collect();
+    for (icone, nome, caminho) in pastas::do_usuario() {
+        comum.lock().unwrap().acrescentar(nome.into(), caminho, icone as i32, Grupo::Padrao, true);
+    }
+    ajustar_a_tela(&janela);
 
-    janela.set_versao(concat!("v", env!("CARGO_PKG_VERSION")).into());
+    janela.set_versao(format!("v{}", versoes::atual()).into());
     janela.set_pastas(ModelRc::new(VecModel::<LinhaPasta>::default()));
+    janela.set_encontradas(ModelRc::new(VecModel::<LinhaPasta>::default()));
     janela.set_discos(ModelRc::new(VecModel::<LinhaDisco>::default()));
     janela.set_andamento(ModelRc::new(VecModel::<LinhaAndamento>::default()));
     janela.set_falhas(ModelRc::new(VecModel::<LinhaFalha>::default()));
     mostrar(&janela, &comum.lock().unwrap());
 
     // Liga cada ação da tela a uma mudança no Estado
-    let ao_mudar = |mudar: fn(&mut Estado, usize)| {
+    let ao_mudar = |mudar: fn(&mut Estado, i32)| {
         let (fraca, comum) = (janela.as_weak(), comum.clone());
         move |i: i32| {
-            let mut estado = comum.lock().unwrap();
-            mudar(&mut estado, i as usize);
-            mostrar(&fraca.unwrap(), &estado);
+            {
+                let mut estado = comum.lock().unwrap();
+                estado.recado = None;
+                mudar(&mut estado, i);
+                mostrar(&fraca.unwrap(), &estado);
+            }
+            medir_pastas(&fraca, &comum);
         }
     };
-    janela.on_alternar_pasta(ao_mudar(|estado, i| {
-        if let Some(pasta) = estado.pastas.get_mut(i) {
-            pasta.marcada = !pasta.marcada;
+    janela.on_alternar_pasta(ao_mudar(|estado, id| {
+        // Se ela já vai junto com outra, o clique não muda nada: a linha explica o motivo
+        if let Some(i) = estado.posicao(id).filter(|&i| estado.vai_junto_com(i).is_none()) {
+            estado.pastas[i].marcada = !estado.pastas[i].marcada;
         }
     }));
+    let alternar_todas = ao_mudar(|estado, _| estado.alternar_todas());
+    janela.on_alternar_todas(move || alternar_todas(0));
+    janela.on_tirar_pasta(ao_mudar(|estado, id| {
+        estado.pastas.retain(|p| p.id != id as u32 || p.grupo != Grupo::Adicionada);
+    }));
+    let alternar_grupo = ao_mudar(|estado, _| estado.grupo_aberto = !estado.grupo_aberto);
+    janela.on_alternar_grupo(move || alternar_grupo(0));
+    let e = comum.clone();
+    janela.on_abrir_da_lista(move |id| {
+        let estado = e.lock().unwrap();
+        if let Some(i) = estado.posicao(id) {
+            pastas::abrir(&estado.pastas[i].caminho);
+        }
+    });
+    let (fraca, e) = (janela.as_weak(), comum.clone());
+    janela.on_adicionar_pasta(move || escolher_pastas(&fraca, &e));
+
     janela.on_escolher_disco(ao_mudar(|estado, i| {
-        estado.destino = estado.discos.as_ref().and_then(|d| d.get(i)).map(|d| d.letra);
+        estado.destino = estado.discos.as_ref().and_then(|d| d.get(i as usize)).map(|d| d.letra);
         estado.escolheu_destino = true;
     }));
 
@@ -120,7 +260,7 @@ fn main() -> Result<(), slint::PlatformError> {
     janela.on_abrir_pasta(move || {
         let estado = e.lock().unwrap();
         if let Some(pasta) = estado.backup.as_ref().and_then(|b| b.resultado.as_ref()?.destino.as_ref()) {
-            let _ = Command::new("explorer").arg(pasta).spawn();
+            pastas::abrir(pasta);
         }
     });
     let (fraca, e) = (janela.as_weak(), comum.clone());
@@ -151,6 +291,15 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    // Procura uma versão nova sem atrasar a abertura. Sem internet, nada aparece
+    let fraca = janela.as_weak();
+    thread::spawn(move || {
+        if let Some(nova) = versoes::procurar() {
+            let _ = fraca.upgrade_in_event_loop(move |janela| janela.set_versao_nova(nova.into()));
+        }
+    });
+    janela.on_baixar_versao_nova(|versao| versoes::abrir_pagina(&versao));
+
     ler_em_segundo_plano(&janela.as_weak(), &comum);
     janela.run()
 }
@@ -176,7 +325,60 @@ fn ler_em_segundo_plano(fraca: &Fraca, comum: &EstadoComum) {
     thread::spawn(move || {
         ler_discos(&fraca, &comum);
         medir_pastas(&fraca, &comum);
+        let encontradas = pastas::encontrar_na_raiz();
+        {
+            let mut estado = comum.lock().unwrap();
+            if estado.backup.is_none() {
+                estado.por_encontradas(encontradas);
+            }
+        }
+        redesenhar(&fraca, &comum);
     });
+}
+
+/// Abre a janela do Windows para escolher uma ou mais pastas. A tela continua funcionando
+/// enquanto isso: o código depois do `await` só roda quando o usuário termina de escolher.
+fn escolher_pastas(fraca: &Fraca, comum: &EstadoComum) {
+    let janela = fraca.unwrap();
+    let dialogo = rfd::AsyncFileDialog::new()
+        .set_title("Escolha a pasta para salvar")
+        .set_parent(&janela.window().window_handle())
+        .pick_folders();
+    janela.set_escolhendo(true);
+    let (fraca, comum) = (fraca.clone(), comum.clone());
+    let _ = slint::spawn_local(async move {
+        let escolhidas = dialogo.await.unwrap_or_default();
+        let Some(janela) = fraca.upgrade() else { return };
+        janela.set_escolhendo(false);
+        {
+            let mut estado = comum.lock().unwrap();
+            estado.recado = None;
+            for pasta in escolhidas {
+                estado.adicionar(pasta.path().to_path_buf());
+            }
+            mostrar(&janela, &estado);
+        }
+        medir_pastas(&fraca, &comum);
+    });
+}
+
+/// Abre a janela no tamanho ideal ou, se a tela for pequena, no que couber, e no centro.
+fn ajustar_a_tela(janela: &Janela) {
+    const IDEAL: (f32, f32) = (580.0, 742.0); // cabe a lista toda com três discos
+    const BARRA_DE_TITULO: f32 = 40.0;
+    let mut area = RECT::default();
+    let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut area as *mut _ as _, 0) };
+    let escala = unsafe { GetDpiForSystem() } as f32 / 96.0;
+    if ok == 0 || escala <= 0.0 {
+        return;
+    }
+    let (largura, altura) = ((area.right - area.left) as f32 / escala, (area.bottom - area.top) as f32 / escala);
+    let tamanho = (IDEAL.0.min(largura), IDEAL.1.min(altura - BARRA_DE_TITULO));
+    janela.window().set_size(slint::LogicalSize::new(tamanho.0, tamanho.1));
+    janela.window().set_position(slint::PhysicalPosition::new(
+        area.left + ((largura - tamanho.0) / 2.0 * escala) as i32,
+        area.top + ((altura - BARRA_DE_TITULO - tamanho.1) / 2.0 * escala) as i32,
+    ));
 }
 
 fn ler_discos(fraca: &Fraca, comum: &EstadoComum) {
@@ -195,25 +397,52 @@ fn ler_discos(fraca: &Fraca, comum: &EstadoComum) {
     redesenhar(fraca, comum);
 }
 
-/// Mede uma pasta por vez de propósito: num HD antigo, ler várias ao mesmo tempo é mais
-/// lento, porque a agulha fica pulando de um lado para o outro.
+/// Mede as pastas que faltam, em outra thread. É uma por vez de propósito: num HD antigo,
+/// ler várias ao mesmo tempo é mais lento, porque a agulha fica pulando de um lado para o
+/// outro. As marcadas vêm primeiro, e nada é medido durante um backup.
 fn medir_pastas(fraca: &Fraca, comum: &EstadoComum) {
-    let caminhos: Vec<PathBuf> = comum.lock().unwrap().pastas.iter().map(|p| p.caminho.clone()).collect();
-    for (i, caminho) in caminhos.iter().enumerate() {
-        let mut ultimo = Instant::now();
-        let medida = pastas::medir(caminho, |parcial| {
-            if ultimo.elapsed() > INTERVALO {
-                ultimo = Instant::now();
-                comum.lock().unwrap().pastas[i].medida = parcial;
-                redesenhar(fraca, comum);
-            }
-        });
-        {
-            let pasta = &mut comum.lock().unwrap().pastas[i];
-            (pasta.medida, pasta.pronta) = (medida, true);
-        }
-        redesenhar(fraca, comum);
+    if std::mem::replace(&mut comum.lock().unwrap().medindo, true) {
+        return; // a thread que já está medindo chegará nas novas
     }
+    let (fraca, comum) = (fraca.clone(), comum.clone());
+    thread::spawn(move || {
+        loop {
+            let (id, caminho) = {
+                let mut estado = comum.lock().unwrap();
+                // As encontradas só são medidas quando o usuário abre o grupo
+                let faltam = || estado.pastas.iter().filter(|p| !p.pronta && (p.marcada || estado.visivel(p)));
+                let proxima = faltam().find(|p| p.marcada).or_else(|| faltam().next());
+                match proxima {
+                    Some(pasta) if estado.backup.is_none() => (pasta.id, pasta.caminho.clone()),
+                    _ => {
+                        estado.medindo = false;
+                        return;
+                    }
+                }
+            };
+            // Guarda a medida e diz se ainda vale a pena continuar
+            let guardar = |medida: Medida, pronta: bool| {
+                let mut estado = comum.lock().unwrap();
+                let parar = estado.backup.is_some();
+                let Some(pasta) = estado.pastas.iter_mut().find(|p| p.id == id) else { return false };
+                (pasta.medida, pasta.pronta) = (medida, pronta);
+                drop(estado);
+                redesenhar(&fraca, &comum);
+                !parar
+            };
+            let mut ultimo = Instant::now();
+            let medida = pastas::medir(&caminho, |parcial| {
+                if ultimo.elapsed() < INTERVALO {
+                    return true;
+                }
+                ultimo = Instant::now();
+                guardar(parcial, false)
+            });
+            if let Some(medida) = medida {
+                guardar(medida, true);
+            }
+        }
+    });
 }
 
 fn comecar(fraca: &Fraca, comum: &EstadoComum, parar: &Arc<AtomicBool>) {
@@ -227,11 +456,11 @@ fn comecar(fraca: &Fraca, comum: &EstadoComum, parar: &Arc<AtomicBool>) {
         Some(teste) => teste.join("destino"),
         None => PathBuf::from(format!("{}:\\", disco.letra)),
     };
-    let marcadas = || estado.pastas.iter().enumerate().filter(|(_, p)| p.marcada);
+    let a_copiar = estado.a_copiar();
     let origens: Vec<Origem> =
-        marcadas().map(|(_, p)| Origem { nome: p.nome, caminho: p.caminho.clone() }).collect();
+        a_copiar.iter().map(|(_, p)| Origem { nome: p.nome.clone(), caminho: p.caminho.clone() }).collect();
     estado.backup = Some(Backup {
-        pastas: marcadas().map(|(i, p)| (i, p.medida.bytes)).collect(),
+        pastas: a_copiar.iter().map(|(i, p)| (*i, p.medida.bytes)).collect(),
         nome_do_disco: format!("{} ({}:)", disco.nome, disco.letra),
         etapa: Etapa::Copiando,
         atual: 0,
@@ -326,20 +555,54 @@ fn mostrar(janela: &Janela, estado: &Estado) {
 }
 
 fn mostrar_escolha(janela: &Janela, estado: &Estado) {
-    let linhas = estado.pastas.iter().enumerate().map(|(i, p)| LinhaPasta {
-        icone: i as i32,
-        nome: p.nome.into(),
-        detalhe: match p.medida.falhas {
-            0 => p.caminho.display().to_string(),
-            n => quantos(n as u64, "item não pôde ser lido", "itens não puderam ser lidos"),
+    let linha = |(i, p): (usize, &Pasta)| {
+        let junto = estado.vai_junto_com(i).map(|j| &estado.pastas[j].nome);
+        LinhaPasta {
+            id: p.id as i32,
+            icone: p.icone,
+            nome: p.nome.as_str().into(),
+            adicionada: p.grupo == Grupo::Adicionada,
+            detalhe: match (junto, p.medida.falhas) {
+                (Some(nome), _) => format!("Vai junto com {nome}"),
+                (None, 0) => p.caminho.display().to_string(),
+                (None, n) => quantos(n as u64, "item não pôde ser lido", "itens não puderam ser lidos"),
+            }
+            .into(),
+            alerta: junto.is_none() && p.medida.falhas > 0,
+            tamanho: if p.pronta || p.medida.bytes > 0 { tamanho(p.medida.bytes) } else { "…".into() }.into(),
+            pronta: p.pronta,
+            marca: match (junto, p.marcada) {
+                (Some(_), _) => Marca::Junto,
+                (None, true) => Marca::Cheia,
+                (None, false) => Marca::Vazia,
+            },
         }
-        .into(),
-        alerta: p.medida.falhas > 0,
-        tamanho: if p.pronta || p.medida.bytes > 0 { tamanho(p.medida.bytes) } else { "…".into() }.into(),
-        pronta: p.pronta,
-        marcada: p.marcada,
+    };
+    let todas = || estado.pastas.iter().enumerate();
+    let (encontradas, principais): (Vec<_>, Vec<_>) = todas().partition(|(_, p)| p.grupo == Grupo::Encontrada);
+    janela.set_grupo_aberto(estado.grupo_aberto);
+    janela.set_tem_encontradas(!encontradas.is_empty());
+    janela.set_grupo_titulo(format!("Outras pastas em {}", pastas::disco_do_sistema()).into());
+    let marcadas = encontradas.iter().filter(|(_, p)| p.marcada).count();
+    let nomes: Vec<&str> = encontradas.iter().map(|(_, p)| p.nome.as_str()).collect();
+    janela.set_grupo_detalhe(match (estado.grupo_aberto, marcadas) {
+        (true, _) => "Marque as que quiser salvar".into(),
+        (false, 0) => format!("Clique para ver: {}", nomes.join(", ")).into(),
+        (false, n) => format!("{} de {}", quantos(n as u64, "marcada", "marcadas"), nomes.len()).into(),
     });
-    atualizar(&janela.get_pastas(), linhas.collect());
+    let encontradas = if estado.grupo_aberto { encontradas } else { vec![] };
+    atualizar(&janela.get_encontradas(), encontradas.into_iter().map(linha).collect());
+    atualizar(&janela.get_pastas(), principais.into_iter().map(linha).collect());
+
+    janela.set_tem_adicionadas(estado.pastas.iter().any(|p| p.grupo == Grupo::Adicionada));
+    janela.set_recado(estado.recado.as_deref().unwrap_or_default().into());
+    janela.set_todas(if !estado.pastas.iter().any(|p| p.marcada) {
+        Marca::Vazia
+    } else if estado.tudo_marcado() {
+        Marca::Cheia
+    } else {
+        Marca::Parcial
+    });
 
     let linhas = estado.discos.iter().flatten().map(|d| LinhaDisco {
         nome: format!("{} ({}:)", d.nome, d.letra).into(),
@@ -354,7 +617,7 @@ fn mostrar_escolha(janela: &Janela, estado: &Estado) {
     atualizar(&janela.get_discos(), linhas.collect());
     janela.set_procurando_discos(estado.discos.is_none());
 
-    let marcadas: Vec<&Pasta> = estado.pastas.iter().filter(|p| p.marcada).collect();
+    let marcadas: Vec<&Pasta> = estado.a_copiar().into_iter().map(|(_, p)| p).collect();
     let total: u64 = marcadas.iter().map(|p| p.medida.bytes).sum();
     let maior = marcadas.iter().map(|p| p.medida.maior).max().unwrap_or(0);
     let contando = marcadas.iter().any(|p| !p.pronta);
@@ -393,7 +656,7 @@ fn mostrar_escolha(janela: &Janela, estado: &Estado) {
 fn mostrar_andamento(janela: &Janela, estado: &Estado, backup: &Backup) {
     let copiando = backup.etapa == Etapa::Copiando;
     let (total, feitos) = (backup.total(), backup.feitos());
-    let nome = estado.pastas[backup.pastas[backup.atual].0].nome;
+    let nome = &estado.pastas[backup.pastas[backup.atual].0].nome;
 
     let mut detalhe = format!("{} de {}", tamanho(feitos), tamanho(total));
     if let Some(velocidade) = backup.velocidade() {
@@ -406,8 +669,8 @@ fn mostrar_andamento(janela: &Janela, estado: &Estado, backup: &Backup) {
     janela.set_arquivo(backup.arquivo.as_str().into());
 
     let linhas = backup.pastas.iter().enumerate().map(|(i, (pasta, bytes))| LinhaAndamento {
-        icone: *pasta as i32,
-        nome: estado.pastas[*pasta].nome.into(),
+        icone: estado.pastas[*pasta].icone,
+        nome: estado.pastas[*pasta].nome.as_str().into(),
         situacao: if i == backup.atual {
             let parte = backup.bytes_da_pasta.min(*bytes) as f64 / (*bytes).max(1) as f64;
             format!("{:.0}%", (parte * 100.0).floor())

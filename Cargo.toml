@@ -1,6 +1,6 @@
 [package]
 name = "backupper"
-version = "1.0.0-beta.1" # precisa bater com a tag da Release e com o CHANGELOG.md
+version = "1.0.0-beta.2" # precisa bater com a tag da Release e com o CHANGELOG.md
 edition = "2024"
 description = "Backup simples de pastas antes de formatar o PC"
 
@@ -8,12 +8,14 @@ description = "Backup simples de pastas antes de formatar o PC"
 # Só o desenho por processador (renderer-software): funciona mesmo sem driver de vídeo
 slint = { version = "1.19", default-features = false, features = [
     "std", "compat-1-2", "backend-winit", "renderer-software", "accessibility",
+    "raw-window-handle-06",
 ] }
 windows-sys = { version = "0.61", features = [
-    "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com",
+    "Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Storage_FileSystem", "Win32_System_Com",
     "Win32_System_Diagnostics_Debug", "Win32_System_Power", "Win32_System_SystemInformation",
-    "Win32_UI_Shell",
+    "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
 ] }
+rfd = { version = "0.18", default-features = false } # a janela de escolher pasta do Windows
 crc32fast = "1.5" # a "impressão digital" usada para conferir a cópia
 
 [features]

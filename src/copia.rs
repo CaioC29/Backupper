@@ -29,7 +29,7 @@ const INCOMPLETO: &str = " (incompleto)";
 
 #[derive(Clone)]
 pub struct Origem {
-    pub nome: &'static str,
+    pub nome: String,
     pub caminho: PathBuf,
 }
 
@@ -161,7 +161,7 @@ fn copiar_tudo(
     let mut bloco = vec![0u8; 1024 * 1024];
 
     for (i, origem) in origens.iter().enumerate() {
-        let alvo_da_pasta = base.join(origem.nome);
+        let alvo_da_pasta = base.join(&origem.nome);
         let mut feitos = 0;
         percorrer(&origem.caminho, Some(base), |item| {
             if parar.load(Relaxed) {
@@ -458,7 +458,7 @@ mod testes {
         }
         fn origem(&self) -> PathBuf { self.0.join("origem") }
         fn rodar(&self, parar: &AtomicBool, avisar: impl FnMut(Andamento)) -> Resultado {
-            let origens = [Origem { nome: "Documentos", caminho: self.origem() }];
+            let origens = [Origem { nome: "Documentos".into(), caminho: self.origem() }];
             fazer_backup(&origens, &self.0.join("destino"), false, parar, avisar)
         }
     }
@@ -559,7 +559,7 @@ mod testes {
     fn destino_dentro_da_origem_nao_copia_a_si_mesmo() {
         let t = Temp::nova("dentro");
         fs::write(t.origem().join("a.txt"), "a").unwrap();
-        let origens = [Origem { nome: "Downloads", caminho: t.origem() }];
+        let origens = [Origem { nome: "Downloads".into(), caminho: t.origem() }];
         let r = fazer_backup(&origens, &t.origem(), false, &AtomicBool::new(false), |_| {});
         assert_eq!((r.fim, r.arquivos), (Fim::Conferido, 1));
     }
