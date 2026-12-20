@@ -1,27 +1,49 @@
 //! A lista dos programas instalados, para saber o que instalar de novo depois de formatar.
 //!
-//! Só lê o registro do Windows, no mesmo lugar que a tela "Aplicativos instalados".
+//! Só lê o registro do Windows, no mesmo lugar que a tela "Aplicativos instalados", e as
+//! anotações da Epic Games, que não conta ao Windows os jogos que instala.
 
-use std::ptr;
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    ptr,
+};
 
 use windows_sys::{Win32::System::Registry::*, core::w};
 
-struct Programa {
+/// Onde o programa aparece na lista, nesta ordem
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Grupo {
+    Programas,
+    Steam,
+    Epic,
+    Componentes,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Programa {
+    grupo: Grupo,
     nome: String,
     versao: String,
     fabricante: String,
 }
 
-/// Uma linha para cada programa, em ordem alfabética. None se não deu para ler a lista.
-pub fn instalados() -> Option<Vec<String>> {
+/// Em ordem alfabética. None se não deu para ler a lista.
+pub fn instalados() -> Option<Vec<Programa>> {
     // Os de 64 bits, os de 32 bits e os instalados só para este usuário
     let lugares = [
         (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
         (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
         (HKEY_CURRENT_USER, 0),
     ];
-    let linhas = linhas(lugares.into_iter().flat_map(|(raiz, bits)| ler(raiz, bits)).collect());
-    (!linhas.is_empty()).then_some(linhas)
+    let mut programas: Vec<Programa> = lugares.into_iter().flat_map(|(raiz, bits)| ler(raiz, bits)).collect();
+    if programas.is_empty() {
+        return None;
+    }
+    if let Some(dados) = env::var_os("ProgramData") {
+        programas.extend(da_epic(&PathBuf::from(dados).join(r"Epic\EpicGamesLauncher\Data\Manifests")));
+    }
+    Some(arrumar(programas))
 }
 
 /// Uma chave do registro aberta só para leitura, fechada sozinha quando sai de uso
@@ -56,7 +78,9 @@ fn ler(raiz: HKEY, bits: REG_SAM_FLAGS) -> Vec<Programa> {
         let escondido = numero(&chave, &sub, w!("SystemComponent")) == Some(1)
             || valor(&chave, &sub, w!("ParentKeyName")).is_some();
         if let Some(nome) = valor(&chave, &sub, w!("DisplayName")).filter(|_| !escondido) {
+            let chave_dele = String::from_utf16_lossy(&sub[..tamanho as usize]);
             programas.push(Programa {
+                grupo: grupo(&chave_dele, &nome),
                 nome,
                 versao: valor(&chave, &sub, w!("DisplayVersion")).unwrap_or_default(),
                 fabricante: valor(&chave, &sub, w!("Publisher")).unwrap_or_default(),
@@ -90,29 +114,123 @@ fn numero(chave: &Chave, sub: &[u16], nome: *const u16) -> Option<u32> {
     (resposta == 0).then_some(numero)
 }
 
-fn linhas(programas: Vec<Programa>) -> Vec<String> {
-    let limpar = |texto: &str| texto.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut linhas: Vec<String> = programas
-        .iter()
-        .map(|p| (limpar(&p.nome), limpar(&p.versao), limpar(&p.fabricante)))
-        .filter(|(nome, _, _)| !nome.is_empty())
-        .map(|(mut linha, versao, fabricante)| {
-            if !versao.is_empty() && !linha.contains(&versao) {
-                linha += &format!(" {versao}");
-            }
-            if !fabricante.is_empty() {
-                linha += &format!(" ({fabricante})");
-            }
-            linha
+/// `chave` é o nome da chave do programa no registro. O Windows não diz o tipo de cada um:
+/// na dúvida, é um programa, que fica no grupo mais lido.
+fn grupo(chave: &str, nome: &str) -> Grupo {
+    const PISTAS: [&str; 14] = [
+        "microsoft visual c++", "redistributable", "redistribuível", "runtime", "run time", ".net framework",
+        "webview2", "directx", "physx", "chipset", "windows sdk", "windows software development kit",
+        "epic online services", "maintenance service",
+    ];
+    if chave.starts_with("Steam App ") {
+        return Grupo::Steam;
+    }
+    let nome = nome.to_lowercase();
+    // Um driver traz o fabricante antes; "Driver Booster", por exemplo, é um programa
+    let driver = nome.split_whitespace().skip(1).any(|p| p == "driver" || p == "drivers");
+    if driver || PISTAS.iter().any(|pista| nome.contains(pista)) { Grupo::Componentes } else { Grupo::Programas }
+}
+
+/// Os jogos instalados pela Epic Games: ela guarda um arquivo em JSON para cada um.
+fn da_epic(pasta: &Path) -> Vec<Programa> {
+    fs::read_dir(pasta)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|item| item.path())
+        .filter(|arquivo| arquivo.extension().is_some_and(|e| e == "item"))
+        .filter_map(|arquivo| fs::read_to_string(arquivo).ok())
+        .filter(|json| {
+            // Os pacotes extras de um jogo não são outro jogo
+            let tipos = json.split_once("\"AppCategories\"").and_then(|(_, resto)| resto.split(']').next());
+            !tipos.is_some_and(|tipos| tipos.contains("\"addons\""))
         })
+        .filter_map(|json| texto_do_json(&json, "DisplayName"))
+        .map(|nome| Programa { grupo: Grupo::Epic, nome, versao: String::new(), fabricante: String::new() })
+        .collect()
+}
+
+/// O primeiro texto com esse nome no JSON.
+fn texto_do_json(json: &str, nome: &str) -> Option<String> {
+    let (_, resto) = json.split_once(&format!("\"{nome}\""))?;
+    let mut letras = resto.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?.chars();
+    let mut texto = vec![]; // em UTF-16, como os códigos \u do JSON
+    loop {
+        let letra = match letras.next()? {
+            '"' => return Some(String::from_utf16_lossy(&texto)),
+            '\\' => match letras.next()? {
+                'u' => {
+                    let codigo: String = letras.by_ref().take(4).collect();
+                    texto.push(u16::from_str_radix(&codigo, 16).ok()?);
+                    continue;
+                }
+                'n' | 'r' | 't' | 'b' | 'f' => ' ',
+                outra => outra,
+            },
+            outra => outra,
+        };
+        texto.extend_from_slice(letra.encode_utf16(&mut [0; 2]));
+    }
+}
+
+/// Limpa os textos, tira os repetidos e põe em ordem alfabética.
+fn arrumar(programas: Vec<Programa>) -> Vec<Programa> {
+    let limpar = |texto: &str| texto.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut lista: Vec<Programa> = programas
+        .iter()
+        .map(|p| {
+            let versao = limpar(&p.versao).trim_start_matches(['v', 'V']).to_string();
+            let nome = sem_versao(&limpar(&p.nome), &versao);
+            Programa { grupo: p.grupo, nome, versao, fabricante: limpar(&p.fabricante) }
+        })
+        .filter(|p| !p.nome.is_empty())
         .collect();
-    linhas.sort_by_cached_key(|linha| linha.to_lowercase());
-    linhas.dedup();
-    linhas
+    lista.sort_by_cached_key(|p| (p.nome.to_lowercase(), p.versao.clone(), p.fabricante.clone()));
+    lista.dedup();
+    lista
+}
+
+/// Muitos repetem a versão no fim do nome, e ela já tem a própria coluna:
+/// "DJI Assistant version V2.1" -> "DJI Assistant"
+fn sem_versao(nome: &str, versao: &str) -> String {
+    let Some((inicio, fim)) = nome.rsplit_once(' ') else { return nome.into() };
+    let numero = fim.trim_start_matches(['v', 'V']);
+    // "FL Studio 2026" fica inteiro: sem ponto, o número costuma ser do nome
+    if !numero.contains('.') || !(versao.starts_with(numero) || numero.starts_with(versao) && !versao.is_empty()) {
+        return nome.into();
+    }
+    let inicio = inicio.trim_end_matches([' ', '-']);
+    match inicio.rsplit_once(' ') {
+        Some((antes, palavra)) if ["version", "versão", "v"].contains(&palavra.to_lowercase().as_str()) => antes.into(),
+        _ => inicio.into(),
+    }
+}
+
+/// Um grupo da lista, com o título e as colunas alinhadas. Vazio, não aparece.
+fn secao(lista: &[Programa], grupo: Grupo, titulo: &str, explicacao: &str) -> String {
+    const MAIOR_NOME: usize = 52; // um nome maior empurra só a própria linha
+    let itens: Vec<&Programa> = lista.iter().filter(|p| p.grupo == grupo).collect();
+    if itens.is_empty() {
+        return String::new();
+    }
+    let letras = |texto: &str| texto.chars().count();
+    let nomes = itens.iter().map(|p| letras(&p.nome)).filter(|&n| n <= MAIOR_NOME).max().unwrap_or(0);
+    // Se nenhum diz a versão, como na Steam, a coluna dela não existe
+    let versoes = match itens.iter().map(|p| letras(&p.versao)).max() {
+        Some(0) | None => 0,
+        Some(n) => n + 3,
+    };
+    let mut texto = format!("\n\n{titulo} ({})\n{explicacao}\n", itens.len());
+    for p in itens {
+        let linha = format!("  {:<nomes$}   {:<versoes$}{}", p.nome, p.versao, p.fabricante);
+        texto += linha.trim_end();
+        texto += "\n";
+    }
+    texto
 }
 
 /// O arquivo que vai na pasta do backup. Serve para quem formata e para o dono do PC.
-pub fn texto(pc: &str, data: &str, linhas: &[String]) -> String {
+pub fn texto(pc: &str, data: &str, lista: &[Programa]) -> String {
     let aviso = "\
 Use esta lista para saber o que instalar de novo.
 Ela é só uma lista: os programas NÃO foram copiados.
@@ -120,8 +238,18 @@ Ela é só uma lista: os programas NÃO foram copiados.
 Alguns programas podem não aparecer aqui:
   - os que abrem direto de uma pasta, sem instalação
   - os da Microsoft Store
+  - alguns jogos de outras lojas, além da Steam e da Epic Games
   - os instalados só para outro usuário do PC";
-    format!("\u{feff}Programas instalados em {pc}, em {data}\n\n{aviso}\n\n{}\n", linhas.join("\n"))
+    let secoes = [
+        secao(lista, Grupo::Programas, "PROGRAMAS", ""),
+        secao(lista, Grupo::Steam, "DA STEAM", "Instale a Steam e entre na conta para baixar de novo.\n"),
+        secao(lista, Grupo::Epic, "DA EPIC GAMES", "Instale a Epic Games e entre na conta para baixar de novo.\n"),
+        secao(
+            lista, Grupo::Componentes, "COMPONENTES E DRIVERS",
+            "A maioria volta sozinha. Consulte só se algo não funcionar depois de formatar.\n",
+        ),
+    ];
+    format!("\u{feff}Programas instalados em {pc}, em {data}\n\n{aviso}\n{}", secoes.concat())
         .replace('\n', "\r\n")
 }
 
@@ -129,28 +257,102 @@ Alguns programas podem não aparecer aqui:
 mod testes {
     use super::*;
 
-    #[test]
-    fn cada_programa_vira_uma_linha_em_ordem_e_sem_repetir() {
-        let programa = |nome: &str, versao: &str, fabricante: &str| Programa {
-            nome: nome.into(), versao: versao.into(), fabricante: fabricante.into(),
-        };
-        let lista = linhas(vec![
-            programa("VLC", "3.0", "VideoLAN"),
-            programa("7-Zip 24.08 (x64)", "24.08", "Igor Pavlov"), // a versão já está no nome
-            programa("  adobe\r\nReader ", "", ""),
-            programa("VLC", "3.0", "VideoLAN"), // o registro às vezes repete
-            programa("   ", "1.0", "Ninguém"),
-        ]);
-        assert_eq!(lista, ["7-Zip 24.08 (x64) (Igor Pavlov)", "adobe Reader", "VLC 3.0 (VideoLAN)"]);
+    fn programa(grupo: Grupo, nome: &str, versao: &str, fabricante: &str) -> Programa {
+        Programa { grupo, nome: nome.into(), versao: versao.into(), fabricante: fabricante.into() }
     }
 
     #[test]
-    fn o_arquivo_avisa_que_os_programas_nao_foram_copiados() {
-        let texto = texto("PC-DA-SALA", "2026-12-20", &["VLC 3.0 (VideoLAN)".into()]);
+    fn separa_em_grupos_so_o_que_tem_certeza() {
+        assert_eq!(grupo("Steam App 620", "Portal 2"), Grupo::Steam);
+        assert_eq!(grupo("Steam App 1", "Driver Simulator Runtime"), Grupo::Steam); // a loja vale mais que o nome
+        for nome in [
+            "Microsoft Visual C++ 2013 Redistributable (x64) - 12.0.40664",
+            "NVIDIA Driver de gráficos 621.01",
+            "Realtek Ethernet Controller Driver",
+            "AMD Chipset Software",
+            "Epic Online Services",
+            "Mozilla Maintenance Service",
+            "Microsoft Windows Desktop Runtime - 8.0.1 (x64)",
+            "Windows Software Development Kit - Windows 10.0.26100.9457",
+        ] {
+            assert_eq!(grupo("{ABC}", nome), Grupo::Componentes, "{nome}");
+        }
+        // Na dúvida, é um programa
+        for nome in ["VLC media player", "Driver Booster 11", "Battlefield 1", "Microsoft Visual Studio Code (User)"] {
+            assert_eq!(grupo("{ABC}", nome), Grupo::Programas, "{nome}");
+        }
+    }
+
+    #[test]
+    fn arruma_em_ordem_sem_repetir_e_sem_a_versao_no_nome() {
+        use Grupo::*;
+        let lista = arrumar(vec![
+            programa(Programas, "VLC", "3.0", "VideoLAN"),
+            programa(Programas, "7-Zip 24.08", "24.08", "Igor Pavlov"),
+            programa(Programas, "  adobe\r\nReader ", "", ""),
+            programa(Programas, "VLC", "3.0", "VideoLAN"), // o registro às vezes repete
+            programa(Programas, "   ", "1.0", "Ninguém"),
+            programa(Programas, "DJI Assistant version V2.1.42.0", "V2.1.42.0", "DJI"),
+            programa(Componentes, "Visual C++ (x64) - 12.0.40664", "12.0.40664.0", "Microsoft"),
+            programa(Programas, "FL Studio 2026", "2026", "Image-Line"), // aqui o número é do nome
+        ]);
+        assert_eq!(lista, [
+            programa(Programas, "7-Zip", "24.08", "Igor Pavlov"),
+            programa(Programas, "adobe Reader", "", ""),
+            programa(Programas, "DJI Assistant", "2.1.42.0", "DJI"),
+            programa(Programas, "FL Studio 2026", "2026", "Image-Line"),
+            programa(Componentes, "Visual C++ (x64)", "12.0.40664.0", "Microsoft"),
+            programa(Programas, "VLC", "3.0", "VideoLAN"),
+        ]);
+    }
+
+    #[test]
+    fn le_os_jogos_que_a_epic_anota_por_conta_propria() {
+        let pasta = std::env::temp_dir().join(format!("backupper-epic-{}", std::process::id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        let gravar = |nome: &str, texto: &str| std::fs::write(pasta.join(nome), texto).unwrap();
+        gravar("a.item", r#"{ "DisplayName": "Rocket \"League\"\u00ae", "AppCategories": ["public", "games"] }"#);
+        gravar("b.item", r#"{ "DisplayName": "Pacote extra", "AppCategories": ["addons", "games"] }"#);
+        gravar("c.item", "estragado");
+        gravar("d.txt", r#"{ "DisplayName": "Outra coisa" }"#);
+        let jogos = da_epic(&pasta);
+        std::fs::remove_dir_all(&pasta).unwrap();
+        assert_eq!(jogos, [programa(Grupo::Epic, "Rocket \"League\"®", "", "")]);
+        assert!(da_epic(Path::new(r"Q:\nao existe")).is_empty());
+    }
+
+    #[test]
+    fn o_arquivo_tem_grupos_e_colunas_alinhadas() {
+        use Grupo::*;
+        let comprido = "Um programa com um nome tão comprido que não cabe na coluna";
+        let texto = texto("PC-DA-SALA", "2026-12-20", &[
+            programa(Programas, comprido, "1.0", "Alguém"),
+            programa(Programas, "Gráficos", "10.5", "Fulano"),
+            programa(Programas, "Sem nada", "", ""),
+            programa(Programas, "VLC", "3.0", "VideoLAN"),
+            programa(Steam, "Balatro", "", "LocalThunk"),
+            programa(Steam, "Portal 2", "", "Valve"),
+        ]);
         assert!(texto.starts_with("\u{feff}Programas instalados em PC-DA-SALA, em 2026-12-20\r\n"));
-        let aviso = texto.find("NÃO foram copiados").unwrap();
-        assert!(aviso < texto.find("VLC 3.0 (VideoLAN)\r\n").unwrap(), "o aviso vem antes da lista");
-        assert!(texto.contains("sem instalação"));
+        let linhas: Vec<&str> = texto.split("\r\n").collect();
+        let onde = |inicio: &str| linhas.iter().position(|l| l.starts_with(inicio)).unwrap();
+        let aviso = linhas.iter().position(|l| l.contains("NÃO foram copiados")).unwrap();
+        assert!(aviso < onde("PROGRAMAS (4)") && onde("PROGRAMAS (4)") < onde("DA STEAM (2)"));
+        assert!(!texto.contains("EPIC GAMES (") && !texto.contains("COMPONENTES"), "grupo vazio não aparece");
+        let coluna = |inicio: &str, texto: &str| {
+            let linha = linhas[onde(inicio)];
+            linha[..linha.find(texto).unwrap()].chars().count()
+        };
+        assert_eq!(coluna("  Gráficos", "10.5"), coluna("  VLC", "3.0"));
+        assert_eq!(coluna("  Gráficos", "Fulano"), coluna("  VLC", "VideoLAN"));
+        assert_eq!(linhas[onde("  Sem nada")], "  Sem nada"); // sem espaços sobrando
+        assert_eq!(linhas[onde("  Um programa")], format!("  {comprido}   1.0    Alguém"));
+        // Os nomes do Visual C++, que são longos e estão em todo PC, cabem na coluna
+        let visual = "Microsoft Visual C++ 2013 Redistributable (x64)";
+        assert!(secao(&[programa(Componentes, visual, "12.0", ""), programa(Componentes, "A", "1.0", "")], Componentes, "", "")
+            .contains(&format!("  A{}   1.0\n", " ".repeat(visual.len() - 1))));
+        // A Steam não diz a versão: sem coluna vazia no meio
+        assert_eq!(linhas[onde("  Balatro")], "  Balatro    LocalThunk");
     }
 
     #[test]
