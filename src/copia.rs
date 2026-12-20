@@ -25,6 +25,9 @@ use crate::pastas::{Item, percorrer};
 /// O maior arquivo que cabe num disco em FAT32, formato comum em pendrives
 pub const LIMITE_FAT32: u64 = u32::MAX as u64;
 
+/// Quantas letras cabem no nome escolhido pelo usuário
+const MAIOR_NOME: usize = 50;
+
 const INCOMPLETO: &str = " (incompleto)";
 
 #[derive(Clone)]
@@ -102,11 +105,12 @@ enum Erro {
     Gravar(io::Error),
 }
 
-/// Faz o backup das `origens` numa pasta nova dentro de `raiz`.
+/// Faz o backup das `origens` numa pasta nova dentro de `raiz`, com o `nome` escolhido.
 /// Ligar `parar` cancela a cópia ou, se ela já acabou, pula a conferência.
 pub fn fazer_backup(
     origens: &[Origem],
     raiz: &Path,
+    nome: &str,
     fat32: bool,
     parar: &AtomicBool,
     mut avisar: impl FnMut(Aviso),
@@ -116,7 +120,7 @@ pub fn fazer_backup(
     let mut resultado = Resultado {
         destino: None, arquivos: 0, bytes: 0, na_nuvem: 0, falhas: vec![], fim: Fim::Conferido,
     };
-    match criar_pasta(raiz) {
+    match criar_pasta(raiz, nome) {
         Err(erro) => {
             resultado.fim = Fim::Interrompido(format!("Não deu para criar a pasta do backup: {}", motivo(&erro)));
         }
@@ -133,13 +137,31 @@ pub fn fazer_backup(
     resultado
 }
 
+pub fn nome_do_pc() -> String {
+    env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into())
+}
+
+/// O nome escolhido pelo usuário, só com o que o Windows aceita numa pasta. Se não sobrar
+/// nada, o nome do PC.
+pub fn limpar_nome(nome: &str) -> String {
+    let aceito = |c: char| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { ' ' } else { c };
+    let limpo: String = nome.chars().map(aceito).collect();
+    let junto = limpo.split_whitespace().collect::<Vec<_>>().join(" ");
+    let nome: String = junto.chars().take(MAIOR_NOME).collect();
+    if nome.is_empty() { nome_do_pc() } else { nome.trim_end().into() }
+}
+
+/// O nome da pasta do backup, sem a hora, que só é conhecida no começo da cópia
+pub fn nome_da_pasta(nome: &str) -> String {
+    format!("Backup {} {}", limpar_nome(nome), agora().0)
+}
+
 /// Ex.: "D:\Backup PC-DA-SALA 2026-12-19 16h30 (incompleto)"
-fn criar_pasta(raiz: &Path) -> io::Result<PathBuf> {
-    let pc = env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into());
-    let (data, hora) = agora();
+fn criar_pasta(raiz: &Path, nome: &str) -> io::Result<PathBuf> {
+    let (inicio, hora) = (nome_da_pasta(nome), agora().1);
     for tentativa in 1.. {
         let extra = if tentativa == 1 { String::new() } else { format!(" ({tentativa})") };
-        let nome = format!("Backup {pc} {data} {hora}{extra}");
+        let nome = format!("{inicio} {hora}{extra}");
         if raiz.join(&nome).exists() {
             continue;
         }
@@ -152,7 +174,8 @@ fn criar_pasta(raiz: &Path) -> io::Result<PathBuf> {
     unreachable!()
 }
 
-fn agora() -> (String, String) {
+/// A data e a hora, como aparecem no nome da pasta
+pub fn agora() -> (String, String) {
     let mut t = unsafe { std::mem::zeroed() };
     unsafe { GetLocalTime(&mut t) };
     (format!("{}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay), format!("{:02}h{:02}", t.wHour, t.wMinute))
@@ -460,7 +483,7 @@ fn relatorio(origens: &[Origem], resultado: &Resultado) -> String {
         Fim::Desconectado(Etapa::Conferindo) => "INTERROMPIDO: o disco foi desconectado antes do fim da conferência",
         Fim::Interrompido(texto) => &format!("INTERROMPIDO: {texto}. Faltam arquivos"),
     };
-    let mut t = format!("\u{feff}Relatório do Backupper {}\n\nTerminado em: {data} {hora}\nSituação: {situacao}\n", env!("CARGO_PKG_VERSION"));
+    let mut t = format!("\u{feff}Relatório do Backupper {}\n\nPC: {}\nTerminado em: {data} {hora}\nSituação: {situacao}\n", env!("CARGO_PKG_VERSION"), nome_do_pc());
     let _ = writeln!(t, "Arquivos copiados: {} ({} bytes)", resultado.arquivos, resultado.bytes);
     let _ = writeln!(t, "Falhas: {}", resultado.falhas.len());
     if resultado.na_nuvem > 0 {
@@ -513,7 +536,7 @@ mod testes {
         fn origem(&self) -> PathBuf { self.0.join("origem") }
         fn rodar(&self, parar: &AtomicBool, mut avisar: impl FnMut(Andamento)) -> Resultado {
             let origens = [Origem { nome: "Documentos".into(), caminho: self.origem() }];
-            fazer_backup(&origens, &self.0.join("destino"), false, parar, |aviso| {
+            fazer_backup(&origens, &self.0.join("destino"), "", false, parar, |aviso| {
                 if let Aviso::Andamento(andamento) = aviso {
                     avisar(andamento);
                 }
@@ -621,7 +644,7 @@ mod testes {
         }
         let origens = [Origem { nome: "Documentos".into(), caminho: t.origem() }];
         let destino = t.0.join("destino");
-        let r = fazer_backup(&origens, &destino, false, &AtomicBool::new(false), |aviso| {
+        let r = fazer_backup(&origens, &destino, "", false, &AtomicBool::new(false), |aviso| {
             if matches!(aviso, Aviso::Arquivo { etapa, .. } if etapa == etapa_do_sumico) {
                 let _ = fs::remove_dir_all(&destino);
             }
@@ -656,7 +679,7 @@ mod testes {
         let _preso = OpenOptions::new().read(true).share_mode(0).open(t.origem().join("preso.txt")).unwrap();
         let origens = [Origem { nome: "Documentos".into(), caminho: t.origem() }];
         let mut vistos = vec![];
-        fazer_backup(&origens, &t.0.join("destino"), false, &AtomicBool::new(false), |aviso| {
+        fazer_backup(&origens, &t.0.join("destino"), "", false, &AtomicBool::new(false), |aviso| {
             if let Aviso::Arquivo { etapa, caminho, bytes, falha } = aviso {
                 let nome = caminho.file_name().unwrap().to_string_lossy().to_string();
                 vistos.push((etapa, nome, bytes, falha.is_some()));
@@ -670,11 +693,39 @@ mod testes {
     }
 
     #[test]
+    fn a_pasta_usa_o_nome_escolhido() {
+        let t = Temp::nova("nome");
+        fs::write(t.origem().join("a.txt"), "a").unwrap();
+        let origens = [Origem { nome: "Documentos".into(), caminho: t.origem() }];
+        let rodar = |nome| fazer_backup(&origens, &t.0.join("destino"), nome, false, &AtomicBool::new(false), |_| {});
+        let destino = rodar(" Notebook: da Ana ").destino.unwrap();
+        let pasta = destino.file_name().unwrap().to_string_lossy().to_string();
+        assert!(pasta.starts_with(&format!("Backup Notebook da Ana {}", agora().0)), "{pasta}");
+        // O relatório guarda o nome verdadeiro do PC
+        let relatorio = fs::read_to_string(destino.join("Relatório do backup.txt")).unwrap();
+        assert!(relatorio.contains(&format!("PC: {}", nome_do_pc())), "{relatorio}");
+        // O mesmo nome, em seguida, vai para outra pasta
+        assert_ne!(rodar("Notebook da Ana").destino.unwrap(), destino);
+    }
+
+    #[test]
+    fn o_nome_so_fica_com_o_que_o_windows_aceita() {
+        assert_eq!(limpar_nome("Notebook da Ana"), "Notebook da Ana");
+        assert_eq!(limpar_nome("  João / sala: \"PC\" <1>|?*\\ "), "João sala PC 1");
+        assert_eq!(limpar_nome("um\tdois\n"), "um dois");
+        for vazio in ["", "   ", "???"] {
+            assert_eq!(limpar_nome(vazio), nome_do_pc());
+        }
+        assert_eq!(limpar_nome(&"ã".repeat(80)), "ã".repeat(MAIOR_NOME));
+        assert_eq!(limpar_nome(&format!("{} b", "a".repeat(MAIOR_NOME - 1))), "a".repeat(MAIOR_NOME - 1));
+    }
+
+    #[test]
     fn destino_dentro_da_origem_nao_copia_a_si_mesmo() {
         let t = Temp::nova("dentro");
         fs::write(t.origem().join("a.txt"), "a").unwrap();
         let origens = [Origem { nome: "Downloads".into(), caminho: t.origem() }];
-        let r = fazer_backup(&origens, &t.origem(), false, &AtomicBool::new(false), |_| {});
+        let r = fazer_backup(&origens, &t.origem(), "", false, &AtomicBool::new(false), |_| {});
         assert_eq!((r.fim, r.arquivos), (Fim::Conferido, 1));
     }
 

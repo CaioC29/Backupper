@@ -32,7 +32,7 @@ O programa é gratuito e não tem uma assinatura digital paga, então o Windows 
 3. Confira o disco em **Onde guardar** e clique em **Fazer backup**.
 4. No fim, veja se algo falhou e clique em **Abrir pasta** para conferir os arquivos.
 
-Cada backup vai para uma pasta nova, com o nome do PC, a data e a hora.
+Cada backup vai para uma pasta nova, com o nome do PC, a data e a hora. Para trocar o nome do PC por outro, clique em **Mudar**.
 
 ## O que ele faz
 

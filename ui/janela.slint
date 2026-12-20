@@ -407,6 +407,111 @@ component LinhaDePasta inherits Linha {
     }
 }
 
+// O nome que a pasta do backup vai ter. Com um clique, vira um campo de texto
+component LinhaDoNome inherits VerticalLayout {
+    in property <string> nome;  // só a parte que dá para mudar
+    in property <string> data;
+    in property <string> pasta; // o nome inteiro
+    in-out property <bool> editando;
+    callback mudar(string);
+
+    if !root.editando: Linha {
+        divisoria: true;
+        accessible-role: button;
+        accessible-label: "Nome da pasta: " + root.pasta + ". Mudar";
+        accessible-action-default => { root.editando = true; }
+        acionada => { root.editando = true; }
+        VerticalLayout {
+            alignment: center;
+            Image {
+                width: 18px;
+                height: 18px;
+                source: @image-url("icones/pasta.svg");
+                colorize: Cores.apagado;
+            }
+        }
+        NomeDetalhe {
+            nome: "Nome da pasta";
+            detalhe: root.pasta;
+        }
+        Text {
+            text: "Mudar";
+            vertical-alignment: center;
+            font-size: 14px;
+            font-weight: 600;
+            color: Cores.destaque;
+        }
+    }
+    // O que fica em volta do campo mostra que só o meio do nome muda
+    if root.editando: HorizontalLayout {
+        height: 44px;
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 10px;
+        Text {
+            text: "Backup";
+            vertical-alignment: center;
+            font-size: 14px;
+            color: Cores.apagado;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Rectangle {
+                height: 32px;
+                border-radius: 8px;
+                border-width: 2px;
+                border-color: Cores.destaque;
+                background: Cores.fundo;
+                clip: true;
+                campo := TextInput {
+                    property <string> antes;
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: 100%;
+                    vertical-alignment: center;
+                    single-line: true;
+                    font-size: 14px;
+                    color: Cores.texto;
+                    selection-background-color: Cores.destaque;
+                    selection-foreground-color: Cores.no-destaque;
+                    accessible-role: text-input;
+                    accessible-label: "Nome do backup";
+                    init => {
+                        self.antes = root.nome;
+                        self.text = root.nome;
+                        self.focus();
+                        self.select-all();
+                    }
+                    edited => { root.mudar(self.text); }
+                    accepted => { root.editando = false; }
+                    key-pressed(evento) => {
+                        if (evento.text == Key.Escape) {
+                            root.mudar(self.antes);
+                            root.editando = false;
+                            return accept;
+                        }
+                        // O Windows não aceita estes num nome. Os colados, copia::limpar_nome tira
+                        if (evento.text == "\\" || evento.text == "/" || evento.text == ":" || evento.text == "*"
+                            || evento.text == "?" || evento.text == "\"" || evento.text == "<" || evento.text == ">"
+                            || evento.text == "|") {
+                            return accept;
+                        }
+                        return reject;
+                    }
+                    changed has-focus => { if (!self.has-focus) { root.editando = false; } }
+                }
+            }
+        }
+        Text {
+            text: root.data;
+            vertical-alignment: center;
+            font-size: 14px;
+            color: Cores.apagado;
+        }
+    }
+}
+
 // Tela 1: escolher as pastas e o disco
 component Escolha inherits VerticalLayout {
     in property <[LinhaPasta]> pastas;
@@ -422,6 +527,11 @@ component Escolha inherits VerticalLayout {
     in property <string> grupo-titulo;
     in property <string> grupo-detalhe;
     in property <bool> escolhendo;
+    in property <string> nome-do-backup;
+    in property <string> data-do-backup;
+    in property <string> nome-da-pasta;
+    in-out property <bool> editando-nome;
+    callback mudar-nome(string);
     callback alternar-pasta(int);
     callback alternar-todas;
     callback tirar-pasta(int);
@@ -568,6 +678,13 @@ component Escolha inherits VerticalLayout {
                 detalhe: disco.detalhe;
                 alerta: disco.alerta;
             }
+        }
+        if root.discos.length > 0: LinhaDoNome {
+            nome: root.nome-do-backup;
+            data: root.data-do-backup;
+            pasta: root.nome-da-pasta;
+            editando <=> root.editando-nome;
+            mudar(nome) => { root.mudar-nome(nome); }
         }
     }
 }
@@ -823,6 +940,10 @@ export component Janela inherits Window {
     in property <string> grupo-detalhe;
     in-out property <bool> escolhendo;      // a janela de escolher pasta está aberta
     in property <string> versao;
+    in property <string> nome-do-backup;
+    in property <string> data-do-backup;
+    in property <string> nome-da-pasta;
+    in-out property <bool> editando-nome;
     in property <string> versao-nova; // vazio se esta já é a mais nova
     in property <bool> tem-adicionadas;
     in property <string> resumo;
@@ -857,6 +978,7 @@ export component Janela inherits Window {
     callback alternar-grupo;
     callback abrir-da-lista(int);
     callback baixar-versao-nova(string);
+    callback mudar-nome(string);
     callback comecar;
     callback parar;
     callback abrir-pasta;
@@ -867,7 +989,7 @@ export component Janela inherits Window {
     background: Cores.fundo;
     default-font-family: "Segoe UI";
     preferred-width: 580px;
-    preferred-height: 794px; // numa tela pequena, ajustar_a_tela (src/main.rs) diminui
+    preferred-height: 838px; // numa tela pequena, ajustar_a_tela (src/main.rs) diminui
     min-width: 440px;
     min-height: 380px;
 
@@ -882,6 +1004,8 @@ export component Janela inherits Window {
         rolagem := ScrollView {
             vertical-stretch: 1;
             content-width: self.visible-width;
+            // Um clique no vazio termina de mudar o nome
+            if root.editando-nome: TouchArea { clicked => { root.editando-nome = false; } }
             VerticalLayout {
                 padding: 24px;
                 padding-top: 20px;
@@ -903,6 +1027,11 @@ export component Janela inherits Window {
                     grupo-titulo: root.grupo-titulo;
                     grupo-detalhe: root.grupo-detalhe;
                     escolhendo: root.escolhendo;
+                    nome-do-backup: root.nome-do-backup;
+                    data-do-backup: root.data-do-backup;
+                    nome-da-pasta: root.nome-da-pasta;
+                    editando-nome <=> root.editando-nome;
+                    mudar-nome(nome) => { root.mudar-nome(nome); }
                     alternar-pasta(i) => { root.alternar-pasta(i); }
                     alternar-todas => { root.alternar-todas(); }
                     tirar-pasta(i) => { root.tirar-pasta(i); }

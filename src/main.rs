@@ -100,6 +100,8 @@ struct Estado {
     medindo: bool, // se já há uma thread medindo as pastas
     /// Se o grupo das pastas encontradas em C:\ está aberto
     grupo_aberto: bool,
+    /// O nome que o usuário deu ao backup. Vazio: o do PC
+    nome: String,
     /// Por que a última pasta escolhida não entrou na lista
     recado: Option<String>,
     discos: Option<Vec<Disco>>, // None: ainda procurando
@@ -229,7 +231,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mut estado = comum.lock().unwrap();
                 estado.recado = None;
                 mudar(&mut estado, i);
-                mostrar(&fraca.unwrap(), &estado);
+                let janela = fraca.unwrap();
+                janela.set_editando_nome(false); // clicou em outra coisa: o nome está pronto
+                mostrar(&janela, &estado);
             }
             medir_pastas(&fraca, &comum);
         }
@@ -261,6 +265,13 @@ fn main() -> Result<(), slint::PlatformError> {
         estado.destino = estado.discos.as_ref().and_then(|d| d.get(i as usize)).map(|d| d.letra);
         estado.escolheu_destino = true;
     }));
+
+    let (fraca, e) = (janela.as_weak(), comum.clone());
+    janela.on_mudar_nome(move |nome| {
+        let mut estado = e.lock().unwrap();
+        estado.nome = nome.into();
+        mostrar(&fraca.unwrap(), &estado);
+    });
 
     let parar = Arc::new(AtomicBool::new(false));
     let (fraca, e, p) = (janela.as_weak(), comum.clone(), parar.clone());
@@ -375,7 +386,7 @@ fn escolher_pastas(fraca: &Fraca, comum: &EstadoComum) {
 
 /// Abre a janela no tamanho ideal ou, se a tela for pequena, no que couber, e no centro.
 fn ajustar_a_tela(janela: &Janela) {
-    const IDEAL: (f32, f32) = (580.0, 794.0); // cabe tudo: três discos e o aviso de versão nova
+    const IDEAL: (f32, f32) = (580.0, 838.0); // cabe tudo: três discos e o aviso de versão nova
     const BARRA_DE_TITULO: f32 = 40.0;
     let mut area = RECT::default();
     let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut area as *mut _ as _, 0) };
@@ -462,7 +473,7 @@ fn comecar(fraca: &Fraca, comum: &EstadoComum, parar: &Arc<AtomicBool>) {
     if estado.backup.is_some() {
         return;
     }
-    let fat32 = disco.fat32;
+    let (fat32, nome) = (disco.fat32, estado.nome.clone());
     let raiz = match pastas::pasta_de_teste() {
         Some(teste) => teste.join("destino"),
         None => PathBuf::from(format!("{}:\\", disco.letra)),
@@ -494,7 +505,7 @@ fn comecar(fraca: &Fraca, comum: &EstadoComum, parar: &Arc<AtomicBool>) {
     let (fraca, comum, parar) = (fraca.clone(), comum.clone(), parar.clone());
     thread::spawn(move || {
         let mut ultimo = Instant::now() - INTERVALO;
-        let resultado = copia::fazer_backup(&origens, &raiz, fat32, &parar, |aviso| {
+        let resultado = copia::fazer_backup(&origens, &raiz, &nome, fat32, &parar, |aviso| {
             let andamento = match aviso {
                 Aviso::Andamento(andamento) => andamento,
                 Aviso::Arquivo { etapa, caminho, bytes, falha } => {
@@ -589,6 +600,7 @@ fn mostrar(janela: &Janela, estado: &Estado) {
     if fase != janela.get_fase() {
         janela.set_confirmando(false);
         janela.set_parando(false);
+        janela.set_editando_nome(false);
         janela.set_fase(fase);
     }
     match &estado.backup {
@@ -662,6 +674,9 @@ fn mostrar_escolha(janela: &Janela, estado: &Estado) {
     });
     atualizar(&janela.get_discos(), linhas.collect());
     janela.set_procurando_discos(estado.discos.is_none());
+    janela.set_nome_do_backup(copia::limpar_nome(&estado.nome).into());
+    janela.set_data_do_backup(copia::agora().0.into());
+    janela.set_nome_da_pasta(copia::nome_da_pasta(&estado.nome).into());
 
     let marcadas: Vec<&Pasta> = estado.a_copiar().into_iter().map(|(_, p)| p).collect();
     let total: u64 = marcadas.iter().map(|p| p.medida.bytes).sum();

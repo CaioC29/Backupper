@@ -8,6 +8,10 @@ texto da seção para a página da Release. Escreva para quem usa o programa.
 
 ## 1.0.0-beta.4
 
+### Novidades
+
+- **Nome da pasta do backup:** em **Mudar**, troque o nome do PC por outro mais fácil de reconhecer, como "Notebook da Ana". A data e a hora continuam automáticas.
+
 ### Melhorias
 
 - **Aviso de versão nova bem mais visível:** agora é uma faixa no topo da janela, com o botão para baixar.
