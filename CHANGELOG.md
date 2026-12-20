@@ -6,6 +6,12 @@ Como usar: antes de lançar uma versão, crie uma seção no topo com o título
 texto da seção para a página da Release. Escreva para quem usa o programa.
 -->
 
+## 1.0.0-beta.4
+
+### Melhorias
+
+- **Aviso de versão nova bem mais visível:** agora é uma faixa no topo da janela, com o botão para baixar.
+
 ## 1.0.0-beta.3
 
 ### Novidades

@@ -60,7 +60,6 @@ global Cores {
     out property <color> texto: escuro ? #f5f2f4 : #222023;
     out property <color> apagado: escuro ? #aea7b0 : #645d63;     // textos secundários
     out property <color> destaque: #e65050;
-    out property <color> destaque-texto: escuro ? #f06a66 : #b93434; // o destaque em textos pequenos
     out property <color> destaque-sobre: #f06a66;                 // botão com o mouse em cima
     out property <color> no-destaque: #1a0b0c;                    // texto em cima do destaque
     // Avisos e erros ficam em âmbar: em vermelho, pareceriam só mais um destaque
@@ -182,16 +181,15 @@ component BotaoIcone inherits VerticalLayout {
     }
 }
 
-// Um texto que se comporta como link
-component Link inherits Rectangle {
-    in property <string> texto;
+// O aviso de versão nova: uma faixa no topo da janela, clicável inteira
+component FaixaDeVersao inherits Rectangle {
+    in property <string> versao;
     callback clicado;
     accessible-role: button;
-    accessible-label: root.texto;
+    accessible-label: "Nova versão disponível: " + root.versao + ". Baixar";
     accessible-action-default => { root.clicado(); }
-    border-radius: 4px;
-    border-width: foco.has-focus ? 2px : 0px;
-    border-color: Cores.destaque;
+    background: toque.has-hover && !toque.pressed ? Cores.destaque-sobre : Cores.destaque;
+    animate background { duration: 120ms; }
     toque := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicado(); }
@@ -207,14 +205,38 @@ component Link inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 6px;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 12px;
         Text {
-            text: root.texto;
+            horizontal-stretch: 1;
+            text: "Nova versão disponível: " + root.versao;
             vertical-alignment: center;
-            font-size: 13px;
+            font-size: 15px;
             font-weight: 600;
-            color: toque.has-hover ? Cores.texto : Cores.destaque-texto;
+            color: Cores.no-destaque;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 32px;
+                border-radius: 8px;
+                border-width: foco.has-focus ? 2px : 0px;
+                border-color: white;
+                background: Cores.no-destaque;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    Text {
+                        text: "Baixar";
+                        vertical-alignment: center;
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: white;
+                    }
+                }
+            }
         }
     }
 }
@@ -391,7 +413,6 @@ component Escolha inherits VerticalLayout {
     in property <[LinhaDisco]> discos;
     in property <bool> procurando-discos;
     in property <string> versao;
-    in property <string> versao-nova;
     in property <bool> tem-adicionadas;
     in property <Marca> todas;
     in property <string> recado;
@@ -407,7 +428,6 @@ component Escolha inherits VerticalLayout {
     callback adicionar-pasta;
     callback alternar-grupo;
     callback abrir-da-lista(int);
-    callback baixar-versao-nova(string);
     callback escolher-disco(int);
 
     HorizontalLayout {
@@ -415,11 +435,7 @@ component Escolha inherits VerticalLayout {
             horizontal-stretch: 1;
             text: "O que salvar";
         }
-        if root.versao-nova != "": Link {
-            texto: "Baixar a " + root.versao-nova;
-            clicado => { root.baixar-versao-nova(root.versao-nova); }
-        }
-        if root.versao-nova == "": Text {
+        Text {
             text: root.versao;
             vertical-alignment: center;
             font-size: 12px;
@@ -851,11 +867,17 @@ export component Janela inherits Window {
     background: Cores.fundo;
     default-font-family: "Segoe UI";
     preferred-width: 580px;
-    preferred-height: 742px; // numa tela pequena, ajustar_a_tela (src/main.rs) diminui
+    preferred-height: 794px; // numa tela pequena, ajustar_a_tela (src/main.rs) diminui
     min-width: 440px;
     min-height: 380px;
 
     VerticalLayout {
+        if root.versao-nova != "" && root.fase == Fase.escolha: FaixaDeVersao {
+            height: 52px;
+            versao: root.versao-nova;
+            clicado => { root.baixar-versao-nova(root.versao-nova); }
+        }
+
         // Se a tela for pequena, só esta parte rola: o botão fica sempre à vista
         rolagem := ScrollView {
             vertical-stretch: 1;
@@ -871,10 +893,8 @@ export component Janela inherits Window {
                     discos: root.discos;
                     procurando-discos: root.procurando-discos;
                     versao: root.versao;
-                    versao-nova: root.versao-nova;
                     tem-adicionadas: root.tem-adicionadas;
                     abrir-da-lista(i) => { root.abrir-da-lista(i); }
-                    baixar-versao-nova(versao) => { root.baixar-versao-nova(versao); }
                     todas: root.todas;
                     recado: root.recado;
                     encontradas: root.encontradas;
