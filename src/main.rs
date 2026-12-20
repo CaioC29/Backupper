@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), windows_subsystem = "windows")] // sem a janela preta de console
 
+mod barra;
 mod copia;
 mod discos;
 mod pastas;
@@ -306,6 +307,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let vigia = Timer::default();
     let (fraca, e) = (janela.as_weak(), comum.clone());
     vigia.start(TimerMode::Repeated, Duration::from_secs(2), move || {
+        if let Some(janela) = fraca.upgrade() {
+            barra::limpar_se_viu(janela.window());
+        }
         let mut estado = e.lock().unwrap();
         if estado.backup.is_none() && estado.discos.is_some() && estado.letras != discos::letras() {
             estado.letras = discos::letras();
@@ -603,11 +607,19 @@ fn mostrar(janela: &Janela, estado: &Estado) {
         janela.set_parando(false);
         janela.set_editando_nome(false);
         janela.set_fase(fase);
+        match estado.backup.as_ref().map(|b| &b.resultado) {
+            Some(Some(resultado)) => barra::terminou(janela.window(), barra::do_fim(resultado)),
+            Some(None) => {} // a barra anda junto com a tela, logo abaixo
+            None => barra::mostrar(janela.window(), barra::Sinal::Nada),
+        }
     }
     match &estado.backup {
         None => mostrar_escolha(janela, estado),
         Some(backup) => match &backup.resultado {
-            None => mostrar_andamento(janela, estado, backup),
+            None => {
+                barra::mostrar(janela.window(), barra::andamento(backup.etapa, backup.feitos(), backup.total()));
+                mostrar_andamento(janela, estado, backup);
+            }
             Some(resultado) => mostrar_resultado(janela, estado, resultado),
         },
     }

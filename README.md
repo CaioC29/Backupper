@@ -40,6 +40,7 @@ Cada backup vai para uma pasta nova, com o nome do PC, a data e a hora. Para tro
 - **Mostra as pastas esquecidas** em `C:\`, para você não formatar sem saber que elas existem
 - **Mostra o tamanho** de cada pasta e avisa se não couber no disco
 - **Mostra cada arquivo** enquanto copia e confere, com um ✓ ou o motivo da falha
+- **Mostra o andamento no ícone** da barra de tarefas, para você acompanhar com a janela minimizada
 - **Confere a cópia**: relê tudo o que gravou e compara com o original
 - **Mostra o que falhou** e por quê, sem parar por causa de um arquivo com problema
 - **Deixa um relatório** na pasta do backup

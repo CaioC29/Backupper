@@ -26,6 +26,8 @@ simples.
 - `src/main.rs`: liga a janela ao resto. O trabalho demorado roda em outras threads.
 - `src/copia.rs`: copia, confere e escreve o relatório.
 - `src/pastas.rs`: encontra e mede as pastas. `src/discos.rs`: lista os discos.
+- `src/programas.rs`: a lista de programas instalados, que vai junto com o backup.
+- `src/barra.rs`: o andamento no ícone da barra de tarefas.
 - `src/versoes.rs`: aviso de versão nova, pelas Releases do GitHub.
 - `ui/janela.slint`: todas as telas. As cores ficam em `Cores`.
 - `build.rs`: gera o ícone do `.exe` a partir dos SVGs de `assets/`.

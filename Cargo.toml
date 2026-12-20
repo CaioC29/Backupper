@@ -17,6 +17,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
 ] }
 rfd = { version = "0.18", default-features = false } # a janela de escolher pasta do Windows
+raw-window-handle = "0.6" # para achar a janela na barra de tarefas; o Slint já a usa
 crc32fast = "1.5" # a "impressão digital" usada para conferir a cópia
 
 [features]
