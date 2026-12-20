@@ -74,11 +74,12 @@ fn ler(raiz: HKEY, bits: REG_SAM_FLAGS) -> Vec<Programa> {
         if fim != 0 {
             break;
         }
-        // O Windows também esconde estes: peças de outros programas e atualizações
+        let chave_dele = String::from_utf16_lossy(&sub[..tamanho as usize]);
+        // Os dois primeiros o Windows também esconde: peças de outros programas e atualizações
         let escondido = numero(&chave, &sub, w!("SystemComponent")) == Some(1)
-            || valor(&chave, &sub, w!("ParentKeyName")).is_some();
+            || valor(&chave, &sub, w!("ParentKeyName")).is_some()
+            || ajuste_do_windows(&chave_dele);
         if let Some(nome) = valor(&chave, &sub, w!("DisplayName")).filter(|_| !escondido) {
-            let chave_dele = String::from_utf16_lossy(&sub[..tamanho as usize]);
             programas.push(Programa {
                 grupo: grupo(&chave_dele, &nome),
                 nome,
@@ -88,6 +89,12 @@ fn ler(raiz: HKEY, bits: REG_SAM_FLAGS) -> Vec<Programa> {
         }
     }
     programas
+}
+
+/// Se não é um programa, e sim um pacote de ajustes de compatibilidade que o Windows recebe
+/// sozinho. Ele os registra com um código e ".sdb" no fim do nome interno.
+fn ajuste_do_windows(chave: &str) -> bool {
+    chave.to_lowercase().ends_with(".sdb")
 }
 
 /// Lê um texto do registro. `sub` e `nome` terminam em zero, como o Windows exige.
@@ -206,51 +213,69 @@ fn sem_versao(nome: &str, versao: &str) -> String {
     }
 }
 
-/// Um grupo da lista, com o título e as colunas alinhadas. Vazio, não aparece.
+/// Para um nome não ser lido como parte do código da página
+fn escapar(texto: &str) -> String {
+    texto.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// Um grupo da página: o título, a explicação e a tabela. Vazio, não aparece.
 fn secao(lista: &[Programa], grupo: Grupo, titulo: &str, explicacao: &str) -> String {
-    const MAIOR_NOME: usize = 52; // um nome maior empurra só a própria linha
     let itens: Vec<&Programa> = lista.iter().filter(|p| p.grupo == grupo).collect();
     if itens.is_empty() {
         return String::new();
     }
-    let letras = |texto: &str| texto.chars().count();
-    let nomes = itens.iter().map(|p| letras(&p.nome)).filter(|&n| n <= MAIOR_NOME).max().unwrap_or(0);
-    // Se nenhum diz a versão, como na Steam, a coluna dela não existe
-    let versoes = match itens.iter().map(|p| letras(&p.versao)).max() {
-        Some(0) | None => 0,
-        Some(n) => n + 3,
-    };
-    let mut texto = format!("\n\n{titulo} ({})\n{explicacao}\n", itens.len());
-    for p in itens {
-        let linha = format!("  {:<nomes$}   {:<versoes$}{}", p.nome, p.versao, p.fabricante);
-        texto += linha.trim_end();
-        texto += "\n";
+    // Se nenhum diz a versão, como na Steam, a coluna dela não existe. O mesmo para o fabricante.
+    let versao = itens.iter().any(|p| !p.versao.is_empty());
+    let fabricante = itens.iter().any(|p| !p.fabricante.is_empty());
+    // O HTML dispensa fechar as linhas e as colunas: a página fica bem menor
+    let mut tabela = String::from("<table>\n");
+    if versao || fabricante {
+        tabela += "<tr><th>Nome";
+        tabela += if versao { "<th>Versão" } else { "" };
+        tabela += if fabricante { "<th>Fabricante" } else { "" };
+        tabela += "\n";
     }
-    texto
+    for p in &itens {
+        tabela += &format!("<tr><td>{}", escapar(&p.nome));
+        if versao {
+            tabela += &format!("<td class=v>{}", escapar(&p.versao));
+        }
+        if fabricante {
+            tabela += &format!("<td>{}", escapar(&p.fabricante));
+        }
+        tabela += "\n";
+    }
+    tabela += "</table>\n";
+    let mut topo = format!("<h2>{titulo} <i>{}</i></h2>", itens.len());
+    if !explicacao.is_empty() {
+        topo += &format!("<p>{explicacao}</p>");
+    }
+    if grupo != Grupo::Componentes {
+        return format!("{topo}\n{tabela}");
+    }
+    // Fechados até clicar: quase ninguém precisa deles
+    const SETA: &str = r#"<svg viewBox="0 0 20 20" width="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 5 5 5-5 5"/></svg>"#;
+    format!("<details class=painel>\n<summary>{SETA}<div>{topo}</div></summary>\n{tabela}</details>\n")
 }
 
-/// O arquivo que vai na pasta do backup. Serve para quem formata e para o dono do PC.
-pub fn texto(pc: &str, data: &str, lista: &[Programa]) -> String {
-    let aviso = "\
-Use esta lista para saber o que instalar de novo.
-Ela é só uma lista: os programas NÃO foram copiados.
-
-Alguns programas podem não aparecer aqui:
-  - os que abrem direto de uma pasta, sem instalação
-  - os da Microsoft Store
-  - alguns jogos de outras lojas, além da Steam e da Epic Games
-  - os instalados só para outro usuário do PC";
-    let secoes = [
-        secao(lista, Grupo::Programas, "PROGRAMAS", ""),
-        secao(lista, Grupo::Steam, "DA STEAM", "Instale a Steam e entre na conta para baixar de novo.\n"),
-        secao(lista, Grupo::Epic, "DA EPIC GAMES", "Instale a Epic Games e entre na conta para baixar de novo.\n"),
+/// A página que vai na pasta do backup. Serve para quem formata e para o dono do PC. É um
+/// arquivo só, que abre em qualquer navegador, sem internet. `data` é como "2026-12-20".
+pub fn pagina(nome: &str, data: &str, lista: &[Programa]) -> String {
+    let data = data.split('-').rev().collect::<Vec<_>>().join("/");
+    let grupos = [
+        secao(lista, Grupo::Programas, "Programas", ""),
+        secao(lista, Grupo::Steam, "Da Steam", "Instale a Steam e entre na conta para baixar de novo."),
+        secao(lista, Grupo::Epic, "Da Epic Games", "Instale a Epic Games e entre na conta para baixar de novo."),
         secao(
-            lista, Grupo::Componentes, "COMPONENTES E DRIVERS",
-            "A maioria volta sozinha. Consulte só se algo não funcionar depois de formatar.\n",
+            lista, Grupo::Componentes, "Componentes e drivers",
+            "A maioria volta sozinha. Consulte só se algo não funcionar depois de formatar.",
         ),
     ];
-    format!("\u{feff}Programas instalados em {pc}, em {data}\n\n{aviso}\n{}", secoes.concat())
-        .replace('\n', "\r\n")
+    // Os grupos por último: assim, nada do nome de um programa é trocado por engano
+    include_str!("lista.html")
+        .replace("{{nome}}", &escapar(nome))
+        .replace("{{data}}", &data)
+        .replace("{{grupos}}", &grupos.concat())
 }
 
 #[cfg(test)]
@@ -322,37 +347,47 @@ mod testes {
     }
 
     #[test]
-    fn o_arquivo_tem_grupos_e_colunas_alinhadas() {
+    fn esconde_so_os_ajustes_do_windows() {
+        assert!(ajuste_do_windows("{22221111-1111-1111-1111-111111111111}.sdb"));
+        assert!(ajuste_do_windows("{ABC}.SDB"));
+        for chave in ["{22221111-1111-1111-1111-111111111111}", "SDB", "Editor SDB", "Leitor.sdb_is1", "Steam App 620", ""] {
+            assert!(!ajuste_do_windows(chave), "{chave}");
+        }
+    }
+
+    #[test]
+    fn a_pagina_tem_os_grupos_e_so_as_colunas_usadas() {
         use Grupo::*;
-        let comprido = "Um programa com um nome tão comprido que não cabe na coluna";
-        let texto = texto("PC-DA-SALA", "2026-12-20", &[
-            programa(Programas, comprido, "1.0", "Alguém"),
-            programa(Programas, "Gráficos", "10.5", "Fulano"),
+        let pagina = pagina("PC-DA-SALA", "2026-12-20", &[
             programa(Programas, "Sem nada", "", ""),
             programa(Programas, "VLC", "3.0", "VideoLAN"),
-            programa(Steam, "Balatro", "", "LocalThunk"),
             programa(Steam, "Portal 2", "", "Valve"),
+            programa(Componentes, "DirectX", "9.0", ""),
         ]);
-        assert!(texto.starts_with("\u{feff}Programas instalados em PC-DA-SALA, em 2026-12-20\r\n"));
-        let linhas: Vec<&str> = texto.split("\r\n").collect();
-        let onde = |inicio: &str| linhas.iter().position(|l| l.starts_with(inicio)).unwrap();
-        let aviso = linhas.iter().position(|l| l.contains("NÃO foram copiados")).unwrap();
-        assert!(aviso < onde("PROGRAMAS (4)") && onde("PROGRAMAS (4)") < onde("DA STEAM (2)"));
-        assert!(!texto.contains("EPIC GAMES (") && !texto.contains("COMPONENTES"), "grupo vazio não aparece");
-        let coluna = |inicio: &str, texto: &str| {
-            let linha = linhas[onde(inicio)];
-            linha[..linha.find(texto).unwrap()].chars().count()
-        };
-        assert_eq!(coluna("  Gráficos", "10.5"), coluna("  VLC", "3.0"));
-        assert_eq!(coluna("  Gráficos", "Fulano"), coluna("  VLC", "VideoLAN"));
-        assert_eq!(linhas[onde("  Sem nada")], "  Sem nada"); // sem espaços sobrando
-        assert_eq!(linhas[onde("  Um programa")], format!("  {comprido}   1.0    Alguém"));
-        // Os nomes do Visual C++, que são longos e estão em todo PC, cabem na coluna
-        let visual = "Microsoft Visual C++ 2013 Redistributable (x64)";
-        assert!(secao(&[programa(Componentes, visual, "12.0", ""), programa(Componentes, "A", "1.0", "")], Componentes, "", "")
-            .contains(&format!("  A{}   1.0\n", " ".repeat(visual.len() - 1))));
+        assert!(pagina.starts_with("<!DOCTYPE html>"));
+        assert!(pagina.contains("<p>PC-DA-SALA, em 20/12/2026</p>"));
+        assert!(pagina.contains("os programas não foram copiados"));
+        let onde = |texto: &str| pagina.find(texto).unwrap_or_else(|| panic!("falta {texto}"));
+        assert!(onde("<h2>Programas <i>2</i></h2>") < onde("<h2>Da Steam <i>1</i></h2>"));
+        assert!(onde("<h2>Da Steam <i>1</i></h2>") < onde("<h2>Componentes e drivers <i>1</i></h2>"));
+        assert!(!pagina.contains("<h2>Da Epic"), "grupo vazio não aparece");
+        // Os componentes ficam fechados
+        assert!(onde("<details") < onde("<h2>Componentes") && onde("DirectX") < onde("</details>"));
+        assert!(pagina.contains("<tr><th>Nome<th>Versão<th>Fabricante\n<tr><td>Sem nada<td class=v><td>\n"));
+        assert!(pagina.contains("<tr><td>VLC<td class=v>3.0<td>VideoLAN\n"));
         // A Steam não diz a versão: sem coluna vazia no meio
-        assert_eq!(linhas[onde("  Balatro")], "  Balatro    LocalThunk");
+        assert!(pagina.contains("<tr><th>Nome<th>Fabricante\n<tr><td>Portal 2<td>Valve\n"));
+        assert!(pagina.contains("<tr><th>Nome<th>Versão\n<tr><td>DirectX<td class=v>9.0\n"));
+        assert!(!pagina.contains("{{"), "sobrou uma marca do modelo");
+    }
+
+    #[test]
+    fn um_nome_estranho_nao_estraga_a_pagina() {
+        let pagina = pagina("Ana & Cia", "2026-12-20", &[
+            programa(Grupo::Programas, "<script>alert(1)</script>", "<b>", "R&D {{nome}}"),
+        ]);
+        assert!(pagina.contains("<p>Ana &amp; Cia, em"));
+        assert!(pagina.contains("<td>&lt;script&gt;alert(1)&lt;/script&gt;<td class=v>&lt;b&gt;<td>R&amp;D {{nome}}\n"));
     }
 
     #[test]

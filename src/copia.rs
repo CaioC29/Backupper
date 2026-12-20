@@ -152,7 +152,7 @@ pub fn fazer_backup(
             // Logo no começo: fica salva mesmo que o backup pare no meio
             resultado.lista = match pedido.lista {
                 false => Lista::NaoPedida,
-                true if listar_programas(&destino) => Lista::Gravada,
+                true if listar_programas(&destino, nome) => Lista::Gravada,
                 true => Lista::Falhou,
             };
             let copiados = copiar_tudo(origens, &destino, fat32, parar, &mut avisar, &mut resultado);
@@ -195,16 +195,16 @@ pub fn nome_do_arquivo(nome: &str) -> String {
 pub fn salvar_so_a_lista(raiz: &Path, nome: &str) -> Result<(PathBuf, usize), String> {
     let lista = programas::instalados().ok_or("o Windows não deixou ler os programas")?;
     let (data, hora) = agora();
-    let texto = programas::texto(&nome_do_pc(), &data, &lista);
+    let pagina = programas::pagina(&limpar_nome(nome), &data, &lista);
     for tentativa in 1.. {
         let extra = if tentativa == 1 { String::new() } else { format!(" ({tentativa})") };
-        let arquivo = raiz.join(format!("{} {hora}{extra}.txt", nome_do_arquivo(nome)));
+        let arquivo = raiz.join(format!("{} {hora}{extra}.html", nome_do_arquivo(nome)));
         // create_new: nunca grava por cima de um arquivo que já existe
         let mut saida = match OpenOptions::new().write(true).create_new(true).open(&arquivo) {
             Err(erro) if erro.kind() == io::ErrorKind::AlreadyExists => continue,
             outro => outro.map_err(|erro| motivo(&erro))?,
         };
-        if let Err(erro) = saida.write_all(texto.as_bytes()).and_then(|_| saida.sync_all()) {
+        if let Err(erro) = saida.write_all(pagina.as_bytes()).and_then(|_| saida.sync_all()) {
             drop(saida);
             let _ = fs::remove_file(&arquivo); // foi criado agora mesmo, por nós
             return Err(motivo(&erro));
@@ -215,10 +215,10 @@ pub fn salvar_so_a_lista(raiz: &Path, nome: &str) -> Result<(PathBuf, usize), St
 }
 
 /// Grava a lista dos programas instalados. Devolve false se não deu, o que não para o backup.
-fn listar_programas(destino: &Path) -> bool {
+fn listar_programas(destino: &Path, nome: &str) -> bool {
     programas::instalados().is_some_and(|lista| {
-        let texto = programas::texto(&nome_do_pc(), &agora().0, &lista);
-        fs::write(destino.join("Programas instalados.txt"), texto).is_ok()
+        let pagina = programas::pagina(&limpar_nome(nome), &agora().0, &lista);
+        fs::write(destino.join("Programas instalados.html"), pagina).is_ok()
     })
 }
 
@@ -792,7 +792,7 @@ mod testes {
         let parar = AtomicBool::new(false);
         let r = t.rodar(&parar, |_| parar.store(true, Relaxed));
         assert_eq!((&r.fim, r.lista), (&Fim::Cancelado, Lista::Gravada));
-        let lista = fs::read_to_string(r.destino.as_ref().unwrap().join("Programas instalados.txt")).unwrap();
+        let lista = fs::read_to_string(r.destino.as_ref().unwrap().join("Programas instalados.html")).unwrap();
         assert!(lista.contains(&nome_do_pc()));
         // Se não der para fazer a lista, o relatório avisa
         assert!(!relatorio(&[], &r).contains("lista de programas"));
@@ -807,7 +807,7 @@ mod testes {
         let raiz = t.0.join("destino");
         let r = fazer_backup(&Pedido { lista: false, ..pedido(&origens, &raiz) }, &AtomicBool::new(false), |_| {});
         assert_eq!((&r.fim, r.lista), (&Fim::Conferido, Lista::NaoPedida));
-        assert!(!r.destino.as_ref().unwrap().join("Programas instalados.txt").exists());
+        assert!(!r.destino.as_ref().unwrap().join("Programas instalados.html").exists());
         assert!(!relatorio(&[], &r).contains("lista de programas"));
     }
 
@@ -819,8 +819,9 @@ mod testes {
         let (outro, _) = salvar_so_a_lista(&raiz, "Notebook da Ana").unwrap();
         assert_ne!(arquivo, outro);
         let nome = arquivo.file_name().unwrap().to_string_lossy().to_string();
-        assert!(nome.starts_with(&format!("Programas de Notebook da Ana {}", agora().0)) && nome.ends_with(".txt"), "{nome}");
-        assert!(fs::read_to_string(&arquivo).unwrap().contains("NÃO foram copiados"));
+        assert!(nome.starts_with(&format!("Programas de Notebook da Ana {}", agora().0)) && nome.ends_with(".html"), "{nome}");
+        // O título da página é o nome que o usuário deu
+        assert!(fs::read_to_string(&arquivo).unwrap().contains("<p>Notebook da Ana, em "));
         assert!(quantos > 0);
         // Nada que pareça um backup
         assert!(fs::read_dir(&raiz).unwrap().flatten().all(|i| i.path().is_file()));

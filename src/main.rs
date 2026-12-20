@@ -306,7 +306,7 @@ fn main() -> Result<(), slint::PlatformError> {
     janela.on_abrir_pasta(move || {
         let estado = e.lock().unwrap();
         if let SoALista::Pronta(Ok((arquivo, _))) = &estado.so_a_lista {
-            pastas::abrir(arquivo); // no Bloco de Notas
+            pastas::abrir(arquivo); // no navegador
         }
         if let Some(pasta) = estado.backup.as_ref().and_then(|b| b.resultado.as_ref()?.destino.as_ref()) {
             pastas::abrir(pasta);
