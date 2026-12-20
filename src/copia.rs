@@ -39,12 +39,21 @@ pub enum Etapa {
     Conferindo,
 }
 
+/// O que a cópia conta para a tela enquanto trabalha.
+pub enum Aviso<'a> {
+    Andamento(Andamento<'a>),
+    /// Terminou um arquivo: deu certo ou falhou, pelo motivo dado
+    Arquivo { etapa: Etapa, caminho: &'a Path, bytes: u64, falha: Option<&'a str> },
+}
+
 /// Como está o backup neste instante.
 pub struct Andamento<'a> {
     pub etapa: Etapa,
     /// Posição, na lista de origens, da pasta da vez
     pub pasta: usize,
     pub arquivo: &'a Path,
+    /// Quanto deste arquivo já foi feito, e o tamanho dele
+    pub bytes_do_arquivo: (u64, u64),
     /// Quanto desta pasta já foi feito nesta etapa
     pub bytes_da_pasta: u64,
 }
@@ -81,6 +90,7 @@ struct Copiado {
     pasta: usize,
     origem: PathBuf,
     destino: PathBuf,
+    bytes: u64,
     digital: u32,
 }
 
@@ -97,7 +107,7 @@ pub fn fazer_backup(
     raiz: &Path,
     fat32: bool,
     parar: &AtomicBool,
-    mut avisar: impl FnMut(Andamento),
+    mut avisar: impl FnMut(Aviso),
 ) -> Resultado {
     // Impede o PC de dormir no meio do backup
     unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
@@ -154,7 +164,7 @@ fn copiar_tudo(
     base: &Path,
     fat32: bool,
     parar: &AtomicBool,
-    avisar: &mut impl FnMut(Andamento),
+    avisar: &mut impl FnMut(Aviso),
     resultado: &mut Resultado,
 ) -> Vec<Copiado> {
     let mut copiados = vec![];
@@ -174,7 +184,7 @@ fn copiar_tudo(
                     return true;
                 }
                 Item::Falha(caminho, erro) => {
-                    resultado.falhas.push(Falha { caminho, motivo: motivo(&erro) });
+                    falhar(caminho, motivo(&erro), Etapa::Copiando, resultado, avisar);
                     return true;
                 }
                 Item::Pasta(caminho) => {
@@ -182,7 +192,7 @@ fn copiar_tudo(
                     let alvo = alvo_da_pasta.join(caminho.strip_prefix(&origem.caminho).unwrap());
                     return match fs::create_dir_all(&alvo) {
                         Ok(()) => true,
-                        Err(erro) => falha_ao_gravar(caminho, &erro, base, resultado),
+                        Err(erro) => falha_ao_gravar(caminho, &erro, base, resultado, avisar),
                     };
                 }
                 Item::Arquivo(caminho, dados) => (caminho, dados),
@@ -190,25 +200,31 @@ fn copiar_tudo(
 
             let alvo = alvo_da_pasta.join(caminho.strip_prefix(&origem.caminho).unwrap());
             let inicio = feitos;
-            let copia = if fat32 && dados.len() > LIMITE_FAT32 {
-                resultado.falhas.push(Falha {
-                    caminho,
-                    motivo: "tem mais de 4 GB, o limite do formato do disco (FAT32)".into(),
-                });
+            if fat32 && dados.len() > LIMITE_FAT32 {
                 feitos = inicio + dados.len();
+                let motivo = "tem mais de 4 GB, o limite do formato do disco (FAT32)".into();
+                falhar(caminho, motivo, Etapa::Copiando, resultado, avisar);
                 return true;
-            } else {
-                avisar(Andamento { etapa: Etapa::Copiando, pasta: i, arquivo: &caminho, bytes_da_pasta: feitos });
-                copiar_arquivo(&caminho, &alvo, &dados, &mut bloco, parar, |n| {
-                    feitos += n;
-                    avisar(Andamento { etapa: Etapa::Copiando, pasta: i, arquivo: &caminho, bytes_da_pasta: feitos });
-                })
+            }
+            let mut andou = |n| {
+                feitos += n;
+                avisar(Aviso::Andamento(Andamento {
+                    etapa: Etapa::Copiando,
+                    pasta: i,
+                    arquivo: &caminho,
+                    bytes_do_arquivo: (feitos - inicio, dados.len()),
+                    bytes_da_pasta: feitos,
+                }));
             };
+            andou(0); // mostra o nome antes de começar
+            let copia = copiar_arquivo(&caminho, &alvo, &dados, &mut bloco, parar, andou);
             match copia {
                 Ok(digital) => {
                     resultado.arquivos += 1;
-                    resultado.bytes += feitos - inicio;
-                    copiados.push(Copiado { pasta: i, origem: caminho, destino: alvo, digital });
+                    let bytes = feitos - inicio;
+                    resultado.bytes += bytes;
+                    avisar(Aviso::Arquivo { etapa: Etapa::Copiando, caminho: &caminho, bytes, falha: None });
+                    copiados.push(Copiado { pasta: i, origem: caminho, destino: alvo, bytes, digital });
                     true
                 }
                 Err(Erro::Cancelado) => {
@@ -217,12 +233,12 @@ fn copiar_tudo(
                 }
                 Err(Erro::Ler(erro)) => {
                     feitos = inicio + dados.len(); // para a barra não ficar para trás
-                    resultado.falhas.push(Falha { caminho, motivo: motivo(&erro) });
+                    falhar(caminho, motivo(&erro), Etapa::Copiando, resultado, avisar);
                     true
                 }
                 Err(Erro::Gravar(erro)) => {
                     feitos = inicio + dados.len();
-                    falha_ao_gravar(caminho, &erro, base, resultado)
+                    falha_ao_gravar(caminho, &erro, base, resultado, avisar)
                 }
             }
         });
@@ -233,14 +249,32 @@ fn copiar_tudo(
     copiados
 }
 
+/// Anota uma falha no resultado e avisa a tela.
+fn falhar(
+    caminho: PathBuf,
+    motivo: String,
+    etapa: Etapa,
+    resultado: &mut Resultado,
+    avisar: &mut impl FnMut(Aviso),
+) {
+    avisar(Aviso::Arquivo { etapa, caminho: &caminho, bytes: 0, falha: Some(&motivo) });
+    resultado.falhas.push(Falha { caminho, motivo });
+}
+
 /// Anota a falha. Devolve false se não adianta continuar: o disco encheu ou sumiu.
-fn falha_ao_gravar(caminho: PathBuf, erro: &io::Error, base: &Path, resultado: &mut Resultado) -> bool {
+fn falha_ao_gravar(
+    caminho: PathBuf,
+    erro: &io::Error,
+    base: &Path,
+    resultado: &mut Resultado,
+    avisar: &mut impl FnMut(Aviso),
+) -> bool {
     let fatal = match erro.raw_os_error() {
         Some(39 | 112) => Some("O disco de destino encheu"),
         _ if !base.exists() => Some("O disco de destino foi desconectado"),
         _ => None,
     };
-    resultado.falhas.push(Falha { caminho, motivo: format!("ao gravar: {}", motivo(erro)) });
+    falhar(caminho, format!("ao gravar: {}", motivo(erro)), Etapa::Copiando, resultado, avisar);
     if let Some(texto) = fatal {
         resultado.fim = Fim::Interrompido(texto.into());
     }
@@ -320,30 +354,38 @@ fn conferir_tudo(
     copiados: &[Copiado],
     pastas: usize,
     parar: &AtomicBool,
-    avisar: &mut impl FnMut(Andamento),
+    avisar: &mut impl FnMut(Aviso),
     resultado: &mut Resultado,
 ) {
     let mut memoria = vec![Pagina([0; 4096]); 256];
     let mut feitos = vec![0; pastas];
     for c in copiados {
+        let inicio = feitos[c.pasta];
         let andou = |n| {
             feitos[c.pasta] += n;
-            avisar(Andamento {
-                etapa: Etapa::Conferindo, pasta: c.pasta, arquivo: &c.destino, bytes_da_pasta: feitos[c.pasta],
-            });
+            avisar(Aviso::Andamento(Andamento {
+                etapa: Etapa::Conferindo,
+                pasta: c.pasta,
+                arquivo: &c.destino,
+                bytes_do_arquivo: (feitos[c.pasta] - inicio, c.bytes),
+                bytes_da_pasta: feitos[c.pasta],
+            }));
         };
         let motivo = match digital_gravada(&c.destino, &mut memoria, parar, andou) {
             Err(Erro::Cancelado) => {
                 resultado.fim = Fim::SemConferir;
                 return;
             }
-            Ok(digital) if digital == c.digital => continue,
+            Ok(digital) if digital == c.digital => {
+                avisar(Aviso::Arquivo { etapa: Etapa::Conferindo, caminho: &c.destino, bytes: c.bytes, falha: None });
+                continue;
+            }
             Ok(_) => "a cópia saiu diferente do original".to_string(),
             Err(Erro::Ler(erro) | Erro::Gravar(erro)) => {
                 format!("não deu para conferir a cópia: {}", motivo(&erro))
             }
         };
-        resultado.falhas.push(Falha { caminho: c.origem.clone(), motivo });
+        falhar(c.origem.clone(), motivo, Etapa::Conferindo, resultado, avisar);
     }
 }
 
@@ -457,9 +499,13 @@ mod testes {
             Temp(pasta)
         }
         fn origem(&self) -> PathBuf { self.0.join("origem") }
-        fn rodar(&self, parar: &AtomicBool, avisar: impl FnMut(Andamento)) -> Resultado {
+        fn rodar(&self, parar: &AtomicBool, mut avisar: impl FnMut(Andamento)) -> Resultado {
             let origens = [Origem { nome: "Documentos".into(), caminho: self.origem() }];
-            fazer_backup(&origens, &self.0.join("destino"), false, parar, avisar)
+            fazer_backup(&origens, &self.0.join("destino"), false, parar, |aviso| {
+                if let Aviso::Andamento(andamento) = aviso {
+                    avisar(andamento);
+                }
+            })
         }
     }
     impl Drop for Temp {
@@ -553,6 +599,27 @@ mod testes {
         });
         assert_eq!(r.falhas.len(), 1);
         assert_eq!(r.falhas[0].motivo, "a cópia saiu diferente do original");
+    }
+
+    #[test]
+    fn avisa_cada_arquivo_nas_duas_etapas() {
+        let t = Temp::nova("avisos");
+        fs::write(t.origem().join("a.txt"), "abc").unwrap();
+        fs::write(t.origem().join("preso.txt"), "x").unwrap();
+        let _preso = OpenOptions::new().read(true).share_mode(0).open(t.origem().join("preso.txt")).unwrap();
+        let origens = [Origem { nome: "Documentos".into(), caminho: t.origem() }];
+        let mut vistos = vec![];
+        fazer_backup(&origens, &t.0.join("destino"), false, &AtomicBool::new(false), |aviso| {
+            if let Aviso::Arquivo { etapa, caminho, bytes, falha } = aviso {
+                let nome = caminho.file_name().unwrap().to_string_lossy().to_string();
+                vistos.push((etapa, nome, bytes, falha.is_some()));
+            }
+        });
+        assert_eq!(vistos, [
+            (Etapa::Copiando, "a.txt".to_string(), 3, false),
+            (Etapa::Copiando, "preso.txt".to_string(), 0, true),
+            (Etapa::Conferindo, "a.txt".to_string(), 3, false),
+        ]);
     }
 
     #[test]

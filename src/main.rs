@@ -21,9 +21,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use copia::{Etapa, Fim, Origem, Resultado};
+use copia::{Andamento, Aviso, Etapa, Fim, Origem, Resultado};
 use discos::Disco;
-use pastas::{Medida, Recusa};
+use pastas::{Medida, Recusa, nome_de};
 use windows_sys::Win32::{
     Foundation::RECT,
     UI::{
@@ -38,6 +38,9 @@ slint::include_modules!();
 
 /// De quanto em quanto tempo a tela é atualizada durante os trabalhos longos
 const INTERVALO: Duration = Duration::from_millis(150);
+/// Quantos arquivos recentes a tela guarda durante o backup, e quantas falhas mostra junto
+const MAXIMO_DE_RECENTES: usize = 20;
+const FALHAS_NO_ANDAMENTO: usize = 3;
 /// Posição do ícone de pasta comum em `Icones.lista` (ui/janela.slint)
 const ICONE_DE_PASTA: i32 = 6;
 /// Quantas falhas cabem na tela (o relatório tem todas)
@@ -78,6 +81,13 @@ struct Backup {
     atual: usize,
     bytes_da_pasta: u64,
     arquivo: String,
+    bytes_do_arquivo: (u64, u64),
+    /// Arquivos prontos nesta etapa: quantos, e o nome e o tamanho dos últimos
+    prontos: u64,
+    recentes: VecDeque<(String, u64)>,
+    /// Falhas até agora: quantas, e o nome e o motivo das últimas
+    falharam: u64,
+    falhas: VecDeque<(String, String)>,
     /// Medições recentes de (quando, quantos bytes), para calcular a velocidade
     amostras: VecDeque<(Instant, u64)>,
     resultado: Option<Resultado>,
@@ -207,6 +217,7 @@ fn main() -> Result<(), slint::PlatformError> {
     janela.set_encontradas(ModelRc::new(VecModel::<LinhaPasta>::default()));
     janela.set_discos(ModelRc::new(VecModel::<LinhaDisco>::default()));
     janela.set_andamento(ModelRc::new(VecModel::<LinhaAndamento>::default()));
+    janela.set_arquivos(ModelRc::new(VecModel::<LinhaArquivo>::default()));
     janela.set_falhas(ModelRc::new(VecModel::<LinhaFalha>::default()));
     mostrar(&janela, &comum.lock().unwrap());
 
@@ -466,6 +477,11 @@ fn comecar(fraca: &Fraca, comum: &EstadoComum, parar: &Arc<AtomicBool>) {
         atual: 0,
         bytes_da_pasta: 0,
         arquivo: String::new(),
+        bytes_do_arquivo: (0, 0),
+        prontos: 0,
+        recentes: VecDeque::new(),
+        falharam: 0,
+        falhas: VecDeque::new(),
         amostras: VecDeque::new(),
         resultado: None,
     });
@@ -478,7 +494,16 @@ fn comecar(fraca: &Fraca, comum: &EstadoComum, parar: &Arc<AtomicBool>) {
     let (fraca, comum, parar) = (fraca.clone(), comum.clone(), parar.clone());
     thread::spawn(move || {
         let mut ultimo = Instant::now() - INTERVALO;
-        let resultado = copia::fazer_backup(&origens, &raiz, fat32, &parar, |andamento| {
+        let resultado = copia::fazer_backup(&origens, &raiz, fat32, &parar, |aviso| {
+            let andamento = match aviso {
+                Aviso::Andamento(andamento) => andamento,
+                Aviso::Arquivo { etapa, caminho, bytes, falha } => {
+                    if let Some(backup) = &mut comum.lock().unwrap().backup {
+                        backup.terminou_arquivo(etapa, nome_de(caminho), bytes, falha);
+                    }
+                    return; // aparece na tela junto com o próximo andamento
+                }
+            };
             if cfg!(feature = "teste") {
                 thread::sleep(Duration::from_millis(60));
             }
@@ -499,14 +524,35 @@ fn comecar(fraca: &Fraca, comum: &EstadoComum, parar: &Arc<AtomicBool>) {
 }
 
 impl Backup {
-    fn anotar(&mut self, andamento: copia::Andamento) {
-        if self.etapa != andamento.etapa {
+    fn mudar_etapa(&mut self, etapa: Etapa) {
+        if self.etapa != etapa {
+            self.etapa = etapa;
             self.amostras.clear(); // ler e gravar têm velocidades diferentes
+            self.recentes.clear();
+            self.prontos = 0;
         }
-        self.etapa = andamento.etapa;
+    }
+
+    fn terminou_arquivo(&mut self, etapa: Etapa, nome: String, bytes: u64, falha: Option<&str>) {
+        self.mudar_etapa(etapa);
+        self.arquivo.clear(); // não é mais o da vez
+        if let Some(motivo) = falha {
+            self.falharam += 1;
+            self.falhas.push_front((nome, motivo.into()));
+            self.falhas.truncate(FALHAS_NO_ANDAMENTO);
+        } else {
+            self.prontos += 1;
+            self.recentes.push_front((nome, bytes));
+            self.recentes.truncate(MAXIMO_DE_RECENTES);
+        }
+    }
+
+    fn anotar(&mut self, andamento: Andamento) {
+        self.mudar_etapa(andamento.etapa);
         self.atual = andamento.pasta;
         self.bytes_da_pasta = andamento.bytes_da_pasta;
-        self.arquivo = andamento.arquivo.file_name().unwrap_or_default().to_string_lossy().into();
+        self.arquivo = nome_de(andamento.arquivo);
+        self.bytes_do_arquivo = andamento.bytes_do_arquivo;
         self.amostras.push_back((Instant::now(), self.feitos()));
         while self.amostras.front().is_some_and(|(quando, _)| quando.elapsed() > Duration::from_secs(20)) {
             self.amostras.pop_front();
@@ -666,7 +712,36 @@ fn mostrar_andamento(janela: &Janela, estado: &Estado, backup: &Backup) {
     janela.set_titulo(format!("{} {nome}", if copiando { "Copiando" } else { "Conferindo" }).into());
     janela.set_fracao(if total == 0 { 0.0 } else { (feitos as f64 / total as f64) as f32 });
     janela.set_detalhe(detalhe.into());
-    janela.set_arquivo(backup.arquivo.as_str().into());
+
+    // As falhas ficam em cima, para não passarem despercebidas; depois o arquivo da vez e os
+    // que acabaram de ficar prontos
+    let falhas = backup.falhas.iter().map(|(nome, motivo)| LinhaArquivo {
+        nome: nome.as_str().into(),
+        detalhe: motivo.as_str().into(),
+        situacao: SituacaoDoArquivo::Falhou,
+    });
+    let (feito, tamanho_dele) = backup.bytes_do_arquivo;
+    let da_vez = (!backup.arquivo.is_empty()).then(|| LinhaArquivo {
+        nome: backup.arquivo.as_str().into(),
+        detalhe: if tamanho_dele >= 32 * 1024 * 1024 {
+            format!("{}% de {}", feito.min(tamanho_dele) * 100 / tamanho_dele, tamanho(tamanho_dele)).into()
+        } else {
+            tamanho(tamanho_dele).into()
+        },
+        situacao: SituacaoDoArquivo::Andando,
+    });
+    let prontos = backup.recentes.iter().map(|(nome, bytes)| LinhaArquivo {
+        nome: nome.as_str().into(),
+        detalhe: tamanho(*bytes).into(),
+        situacao: SituacaoDoArquivo::Pronto,
+    });
+    atualizar(&janela.get_arquivos(), falhas.chain(da_vez).chain(prontos).collect());
+    janela.set_arquivos_titulo(if copiando { "Arquivos copiados" } else { "Arquivos conferidos" }.into());
+    janela.set_arquivos_prontos(quantos(backup.prontos, "pronto", "prontos").into());
+    janela.set_arquivos_falhas(match backup.falharam {
+        0 => Default::default(),
+        n => quantos(n, "falha", "falhas").into(),
+    });
 
     let linhas = backup.pastas.iter().enumerate().map(|(i, (pasta, bytes))| LinhaAndamento {
         icone: estado.pastas[*pasta].icone,

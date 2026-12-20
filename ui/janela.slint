@@ -31,6 +31,14 @@ export struct LinhaAndamento {
     atual: bool,
 }
 
+export enum SituacaoDoArquivo { andando, pronto, falhou }
+
+export struct LinhaArquivo {
+    nome: string,
+    detalhe: string,
+    situacao: SituacaoDoArquivo,
+}
+
 export struct LinhaFalha {
     nome: string,
     motivo: string,
@@ -548,13 +556,62 @@ component Escolha inherits VerticalLayout {
     }
 }
 
+component ListaDeArquivos inherits Painel {
+    in property <[LinhaArquivo]> arquivos;
+    clip: true;
+    for arquivo[i] in root.arquivos: Rectangle {
+        height: 30px;
+        visible: (i + 1) * 30px <= root.height - 8px; // nada de linha cortada no fim
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 16px;
+                    height: 16px;
+                    source: arquivo.situacao == SituacaoDoArquivo.pronto ? @image-url("icones/marca.svg")
+                        : arquivo.situacao == SituacaoDoArquivo.falhou ? @image-url("icones/atencao.svg")
+                        : @image-url("icones/andando.svg");
+                    colorize: arquivo.situacao == SituacaoDoArquivo.pronto ? Cores.destaque
+                        : arquivo.situacao == SituacaoDoArquivo.falhou ? Cores.alerta : Cores.apagado;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 120px;
+                text: arquivo.nome;
+                vertical-alignment: center;
+                font-size: 13px;
+                color: arquivo.situacao == SituacaoDoArquivo.pronto ? Cores.apagado : Cores.texto;
+                overflow: elide;
+            }
+            Text {
+                text: arquivo.detalhe;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                font-size: 12px;
+                color: arquivo.situacao == SituacaoDoArquivo.falhou ? Cores.alerta : Cores.apagado;
+                overflow: elide;
+            }
+        }
+    }
+}
+
 // Tela 2: copiando e conferindo
 component Andamento inherits VerticalLayout {
     in property <string> titulo;
     in property <float> fracao;
     in property <string> detalhe;
-    in property <string> arquivo;
     in property <[LinhaAndamento]> pastas;
+    in property <[LinhaArquivo]> arquivos;
+    in property <string> arquivos-titulo;
+    in property <string> arquivos-prontos;
+    in property <string> arquivos-falhas;
+    in property <length> altura-visivel;
+    // A lista de arquivos ocupa o que sobra da janela, com pelo menos 5 linhas
+    property <length> altura-da-lista: Math.max(158px, root.altura-visivel - 211px - root.pastas.length * 44px);
 
     HorizontalLayout {
         spacing: 12px;
@@ -596,14 +653,7 @@ component Andamento inherits VerticalLayout {
         color: Cores.texto;
         overflow: elide;
     }
-    Rectangle { height: 2px; }
-    Text {
-        text: root.arquivo;
-        font-size: 12px;
-        color: Cores.apagado;
-        overflow: elide;
-    }
-    Rectangle { height: 24px; }
+    Rectangle { height: 20px; }
     Painel {
         for pasta[i] in root.pastas: Rectangle {
             height: 44px;
@@ -639,6 +689,32 @@ component Andamento inherits VerticalLayout {
                 }
             }
         }
+    }
+    Rectangle { height: 20px; }
+    HorizontalLayout {
+        spacing: 12px;
+        Titulo {
+            horizontal-stretch: 1;
+            text: root.arquivos-titulo;
+        }
+        if root.arquivos-falhas != "": Text {
+            text: root.arquivos-falhas;
+            vertical-alignment: center;
+            font-size: 13px;
+            font-weight: 600;
+            color: Cores.alerta;
+        }
+        Text {
+            text: root.arquivos-prontos;
+            vertical-alignment: center;
+            font-size: 13px;
+            color: Cores.apagado;
+        }
+    }
+    Rectangle { height: 10px; }
+    ListaDeArquivos {
+        height: root.altura-da-lista;
+        arquivos: root.arquivos;
     }
 }
 
@@ -742,8 +818,11 @@ export component Janela inherits Window {
     in property <string> titulo;
     in property <string> detalhe;
     in property <float> fracao;
-    in property <string> arquivo;
     in property <[LinhaAndamento]> andamento;
+    in property <[LinhaArquivo]> arquivos;  // os últimos, com as falhas em cima
+    in property <string> arquivos-titulo;
+    in property <string> arquivos-prontos;
+    in property <string> arquivos-falhas;
     in property <bool> sucesso;
     in property <[LinhaFalha]> falhas;
     in property <string> mais-falhas;
@@ -815,8 +894,12 @@ export component Janela inherits Window {
                     titulo: root.titulo;
                     fracao: root.fracao;
                     detalhe: root.detalhe;
-                    arquivo: root.arquivo;
                     pastas: root.andamento;
+                    arquivos: root.arquivos;
+                    arquivos-titulo: root.arquivos-titulo;
+                    arquivos-prontos: root.arquivos-prontos;
+                    arquivos-falhas: root.arquivos-falhas;
+                    altura-visivel: rolagem.visible-height;
                 }
                 if root.fase == Fase.fim: Resultado {
                     titulo: root.titulo;

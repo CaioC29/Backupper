@@ -6,6 +6,12 @@ Como usar: antes de lançar uma versão, crie uma seção no topo com o título
 texto da seção para a página da Release. Escreva para quem usa o programa.
 -->
 
+## 1.0.0-beta.3
+
+### Novidades
+
+- **Arquivos durante o backup:** uma lista mostra os últimos arquivos copiados ou conferidos, cada um com um ✓. Se algum falhar, ele fica no topo da lista, com o motivo, sem precisar esperar o final.
+
 ## 1.0.0-beta.2
 
 ### Novidades

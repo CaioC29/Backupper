@@ -39,6 +39,7 @@ Cada backup vai para uma pasta nova, com o nome do PC, a data e a hora.
 - **Encontra as pastas certas**, mesmo que o OneDrive ou você as tenha mudado de lugar
 - **Mostra as pastas esquecidas** em `C:\`, para você não formatar sem saber que elas existem
 - **Mostra o tamanho** de cada pasta e avisa se não couber no disco
+- **Mostra cada arquivo** enquanto copia e confere, com um ✓ ou o motivo da falha
 - **Confere a cópia**: relê tudo o que gravou e compara com o original
 - **Mostra o que falhou** e por quê, sem parar por causa de um arquivo com problema
 - **Deixa um relatório** na pasta do backup
