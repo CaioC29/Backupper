@@ -11,6 +11,7 @@ texto da seção para a página da Release. Escreva para quem usa o programa.
 ### Novidades
 
 - **Nome da pasta do backup:** em **Mudar**, troque o nome do PC por outro mais fácil de reconhecer, como "Notebook da Ana". A data e a hora continuam automáticas.
+- **Lista de programas instalados:** cada backup traz o arquivo `Programas instalados.txt`, para você saber o que instalar de novo. É só a lista: os programas não são copiados.
 
 ### Melhorias
 

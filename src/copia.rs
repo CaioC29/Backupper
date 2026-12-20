@@ -20,7 +20,10 @@ use windows_sys::Win32::{
     System::{Power::*, SystemInformation::GetLocalTime},
 };
 
-use crate::pastas::{Item, percorrer};
+use crate::{
+    pastas::{Item, percorrer},
+    programas,
+};
 
 /// O maior arquivo que cabe num disco em FAT32, formato comum em pendrives
 pub const LIMITE_FAT32: u64 = u32::MAX as u64;
@@ -86,6 +89,8 @@ pub struct Resultado {
     pub arquivos: u64,
     pub bytes: u64,
     pub na_nuvem: u64,
+    /// Se a lista dos programas instalados foi gravada
+    pub lista_de_programas: bool,
     pub falhas: Vec<Falha>,
     pub fim: Fim,
 }
@@ -118,7 +123,7 @@ pub fn fazer_backup(
     // Impede o PC de dormir no meio do backup
     unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
     let mut resultado = Resultado {
-        destino: None, arquivos: 0, bytes: 0, na_nuvem: 0, falhas: vec![], fim: Fim::Conferido,
+        destino: None, arquivos: 0, bytes: 0, na_nuvem: 0, lista_de_programas: false, falhas: vec![], fim: Fim::Conferido,
     };
     match criar_pasta(raiz, nome) {
         Err(erro) => {
@@ -126,6 +131,8 @@ pub fn fazer_backup(
         }
         Ok(destino) => {
             resultado.destino = Some(destino.clone());
+            // Logo no começo: fica salva mesmo que o backup pare no meio
+            resultado.lista_de_programas = listar_programas(&destino);
             let copiados = copiar_tudo(origens, &destino, fat32, parar, &mut avisar, &mut resultado);
             if resultado.fim == Fim::Conferido {
                 conferir_tudo(&copiados, &destino, origens.len(), parar, &mut avisar, &mut resultado);
@@ -154,6 +161,14 @@ pub fn limpar_nome(nome: &str) -> String {
 /// O nome da pasta do backup, sem a hora, que só é conhecida no começo da cópia
 pub fn nome_da_pasta(nome: &str) -> String {
     format!("Backup {} {}", limpar_nome(nome), agora().0)
+}
+
+/// Grava a lista dos programas instalados. Devolve false se não deu, o que não para o backup.
+fn listar_programas(destino: &Path) -> bool {
+    programas::instalados().is_some_and(|lista| {
+        let texto = programas::texto(&nome_do_pc(), &agora().0, &lista);
+        fs::write(destino.join("Programas instalados.txt"), texto).is_ok()
+    })
 }
 
 /// Ex.: "D:\Backup PC-DA-SALA 2026-12-19 16h30 (incompleto)"
@@ -489,6 +504,9 @@ fn relatorio(origens: &[Origem], resultado: &Resultado) -> String {
     if resultado.na_nuvem > 0 {
         let _ = writeln!(t, "Arquivos que só estão no OneDrive (não copiados, continuam na nuvem): {}", resultado.na_nuvem);
     }
+    if !resultado.lista_de_programas {
+        t += "Não deu para fazer a lista de programas instalados\n";
+    }
     t += "\nPastas:\n";
     for origem in origens {
         let _ = writeln!(t, "  {}: {}", origem.nome, origem.caminho.display());
@@ -706,6 +724,21 @@ mod testes {
         assert!(relatorio.contains(&format!("PC: {}", nome_do_pc())), "{relatorio}");
         // O mesmo nome, em seguida, vai para outra pasta
         assert_ne!(rodar("Notebook da Ana").destino.unwrap(), destino);
+    }
+
+    #[test]
+    fn a_lista_de_programas_vai_junto_desde_o_comeco() {
+        let t = Temp::nova("programas");
+        fs::write(t.origem().join("a.bin"), vec![7; 3 << 20]).unwrap();
+        // Mesmo cancelando no primeiro arquivo, ela já está lá
+        let parar = AtomicBool::new(false);
+        let r = t.rodar(&parar, |_| parar.store(true, Relaxed));
+        assert_eq!((&r.fim, r.lista_de_programas), (&Fim::Cancelado, true));
+        let lista = fs::read_to_string(r.destino.as_ref().unwrap().join("Programas instalados.txt")).unwrap();
+        assert!(lista.contains(&nome_do_pc()));
+        // Se não der para fazer a lista, o relatório avisa
+        assert!(!relatorio(&[], &r).contains("lista de programas"));
+        assert!(relatorio(&[], &Resultado { lista_de_programas: false, ..r }).contains("lista de programas"));
     }
 
     #[test]

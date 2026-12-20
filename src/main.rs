@@ -8,6 +8,7 @@
 mod copia;
 mod discos;
 mod pastas;
+mod programas;
 mod versoes;
 
 use std::{
