@@ -10,11 +10,11 @@
 body{max-width:860px;margin:0 auto;padding:36px 24px 48px;background:var(--fundo);color:var(--apagado);font:15px/1.5 "Segoe UI",Arial,sans-serif}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:18px}
 header div{flex:1 60%}
-h1,h2,h3,p{margin:0}
-h1,h2,h3,td:first-child{color:var(--texto);font-weight:600}
+h1,h2,p{margin:0}
+h1,h2,td:first-child{color:var(--texto);font-weight:600}
 h1{font-size:26px;line-height:1.25}
-h2,h3{font-size:19px}
-h2,h3,details{margin-top:32px}
+h2{font-size:19px}
+h2,details{margin-top:32px}
 .painel,table{border:1px solid var(--linha);border-radius:12px;background:var(--painel)}
 .aviso{margin-top:26px;padding:14px 18px;color:var(--texto)}
 i{color:#e65050;font-style:normal}
@@ -40,7 +40,7 @@ footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--linha);font-s
 <p class="painel aviso">Use esta lista para saber o que instalar de novo.<br>
 <b>Ela é só uma lista: os programas não foram copiados.</b></p>
 {{grupos}}
-<h3>Sentiu falta de algum?</h3>
+<h2>Sentiu falta de algum?</h2>
 <p>Estes podem não aparecer na lista:</p>
 <ul>
 <li>os que abrem direto de uma pasta, sem instalação
@@ -65,11 +65,11 @@ function colunas(tabela) {
   }).join('\n')
 }
 b.onclick = function () {
-  var t = '', antes = { H1: '', P: '\n', LI: '\n  - ', TABLE: '\n\n' }
-  document.querySelectorAll('h1,h2,h3,p,li,table').forEach(function (x) {
+  var t = '', antes = { H1: '', H2: '\n\n\n', P: '\n', LI: '\n  - ', TABLE: '\n\n' }
+  document.querySelectorAll('h1,h2,p,li,table').forEach(function (x) {
     var s = x.rows ? colunas(x) : x.textContent.trim()
     if (x.tagName == 'H2') s = s.toUpperCase().replace(/(\d+)$/, '($1)')
-    t += (x.className ? '\n' : '') + (x.tagName in antes ? antes[x.tagName] : '\n\n\n') + s
+    t += (x.className ? '\n' : '') + antes[x.tagName] + s
   })
   t = t.replace(/\n/g, '\r\n')
   document.oncopy = function (e) {
