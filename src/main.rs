@@ -787,6 +787,13 @@ fn mostrar_resultado(janela: &Janela, estado: &Estado, r: &Resultado) {
             format!("{copiados} salvos, mas a conferência foi pulada."),
         ),
         Fim::Cancelado => ("Backup cancelado".into(), format!("{copiados} já tinham sido copiados. Faltam os outros.")),
+        Fim::Desconectado(etapa) => (
+            "O disco de destino foi desconectado".into(),
+            match etapa {
+                Etapa::Copiando => format!("O backup ficou incompleto: só {copiados} foram salvos."),
+                Etapa::Conferindo => format!("{copiados} foram copiados, mas a conferência não terminou."),
+            } + " Conecte o disco e faça o backup de novo.",
+        ),
         Fim::Interrompido(motivo) => (motivo.clone(), format!("O backup ficou incompleto: só {copiados} foram salvos.")),
     };
     if r.na_nuvem > 0 {
@@ -818,7 +825,8 @@ fn mostrar_resultado(janela: &Janela, estado: &Estado, r: &Resultado) {
     });
 
     let nome = r.destino.as_ref().and_then(|d| d.file_name()).unwrap_or_default();
-    janela.set_tem_pasta(r.destino.is_some());
+    // Sem o disco, não há pasta para abrir
+    janela.set_tem_pasta(r.destino.is_some() && !matches!(r.fim, Fim::Desconectado(_)));
     janela.set_resumo(if r.destino.is_some() { "Pasta do backup" } else { "Nada foi salvo" }.into());
     janela.set_aviso(nome.to_string_lossy().as_ref().into());
     janela.set_aviso_alerta(false);

@@ -12,6 +12,10 @@ texto da seção para a página da Release. Escreva para quem usa o programa.
 
 - **Aviso de versão nova bem mais visível:** agora é uma faixa no topo da janela, com o botão para baixar.
 
+### Correções
+
+- **Disco desconectado durante a conferência:** o programa agora para e avisa. Antes, dizia "Backup concluído" e mostrava cada arquivo que faltava conferir como uma falha.
+
 ## 1.0.0-beta.3
 
 ### Novidades

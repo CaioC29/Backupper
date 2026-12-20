@@ -71,7 +71,9 @@ pub enum Fim {
     /// Copiou tudo, mas o usuário pulou a conferência
     SemConferir,
     Cancelado,
-    /// Um problema impediu de continuar
+    /// O disco de destino sumiu nesta etapa
+    Desconectado(Etapa),
+    /// Outro problema impediu de continuar
     Interrompido(String),
 }
 
@@ -122,7 +124,7 @@ pub fn fazer_backup(
             resultado.destino = Some(destino.clone());
             let copiados = copiar_tudo(origens, &destino, fat32, parar, &mut avisar, &mut resultado);
             if resultado.fim == Fim::Conferido {
-                conferir_tudo(&copiados, origens.len(), parar, &mut avisar, &mut resultado);
+                conferir_tudo(&copiados, &destino, origens.len(), parar, &mut avisar, &mut resultado);
             }
             finalizar(&destino, origens, &mut resultado);
         }
@@ -270,15 +272,16 @@ fn falha_ao_gravar(
     avisar: &mut impl FnMut(Aviso),
 ) -> bool {
     let fatal = match erro.raw_os_error() {
-        Some(39 | 112) => Some("O disco de destino encheu"),
-        _ if !base.exists() => Some("O disco de destino foi desconectado"),
+        Some(39 | 112) => Some(Fim::Interrompido("O disco de destino encheu".into())),
+        _ if !base.exists() => Some(Fim::Desconectado(Etapa::Copiando)),
         _ => None,
     };
     falhar(caminho, format!("ao gravar: {}", motivo(erro)), Etapa::Copiando, resultado, avisar);
-    if let Some(texto) = fatal {
-        resultado.fim = Fim::Interrompido(texto.into());
+    let continuar = fatal.is_none();
+    if let Some(fim) = fatal {
+        resultado.fim = fim;
     }
-    fatal.is_none()
+    continuar
 }
 
 /// Copia um arquivo, mantendo as datas e atributos como "oculto", e devolve a impressão
@@ -352,6 +355,7 @@ fn ler(arquivo: &mut File, bloco: &mut [u8]) -> io::Result<usize> {
 // ---------------------------------------------------------------------------
 fn conferir_tudo(
     copiados: &[Copiado],
+    base: &Path,
     pastas: usize,
     parar: &AtomicBool,
     avisar: &mut impl FnMut(Aviso),
@@ -381,6 +385,11 @@ fn conferir_tudo(
                 continue;
             }
             Ok(_) => "a cópia saiu diferente do original".to_string(),
+            // Sem o disco, todos os outros falhariam também, e a culpa não é deles
+            Err(_) if !base.exists() => {
+                resultado.fim = Fim::Desconectado(Etapa::Conferindo);
+                return;
+            }
             Err(Erro::Ler(erro) | Erro::Gravar(erro)) => {
                 format!("não deu para conferir a cópia: {}", motivo(&erro))
             }
@@ -447,6 +456,8 @@ fn relatorio(origens: &[Origem], resultado: &Resultado) -> String {
         Fim::Conferido => "cópia terminada e conferida",
         Fim::SemConferir => "cópia terminada, mas NÃO conferida",
         Fim::Cancelado => "CANCELADO antes do fim: faltam arquivos",
+        Fim::Desconectado(Etapa::Copiando) => "INTERROMPIDO: o disco foi desconectado. Faltam arquivos",
+        Fim::Desconectado(Etapa::Conferindo) => "INTERROMPIDO: o disco foi desconectado antes do fim da conferência",
         Fim::Interrompido(texto) => &format!("INTERROMPIDO: {texto}. Faltam arquivos"),
     };
     let mut t = format!("\u{feff}Relatório do Backupper {}\n\nTerminado em: {data} {hora}\nSituação: {situacao}\n", env!("CARGO_PKG_VERSION"));
@@ -478,6 +489,7 @@ fn motivo(erro: &io::Error) -> String {
         Some(23 | 483 | 1117) => "o disco não conseguiu ler (pode estar com defeito)",
         Some(32 | 33) => "está aberto em outro programa",
         Some(39 | 112) => "o disco está cheio",
+        Some(55 | 433 | 1167 | 1617) => "o disco foi desconectado",
         Some(225 | 226) => "o antivírus bloqueou",
         _ => return erro.to_string(),
     }
@@ -599,6 +611,41 @@ mod testes {
         });
         assert_eq!(r.falhas.len(), 1);
         assert_eq!(r.falhas[0].motivo, "a cópia saiu diferente do original");
+    }
+
+    /// Faz o papel de tirar o pendrive: some com o destino depois do primeiro arquivo da etapa
+    fn rodar_e_sumir_com_o_disco(nome: &str, etapa_do_sumico: Etapa) -> Resultado {
+        let t = Temp::nova(nome);
+        for nome in ["a.txt", "b.txt", "c.txt"] {
+            fs::write(t.origem().join(nome), nome).unwrap();
+        }
+        let origens = [Origem { nome: "Documentos".into(), caminho: t.origem() }];
+        let destino = t.0.join("destino");
+        let r = fazer_backup(&origens, &destino, false, &AtomicBool::new(false), |aviso| {
+            if matches!(aviso, Aviso::Arquivo { etapa, .. } if etapa == etapa_do_sumico) {
+                let _ = fs::remove_dir_all(&destino);
+            }
+        });
+        assert!(!destino.exists());
+        r
+    }
+
+    #[test]
+    fn disco_que_some_na_copia_interrompe_o_backup() {
+        let r = rodar_e_sumir_com_o_disco("sumiu-copiando", Etapa::Copiando);
+        assert_eq!((r.fim, r.arquivos), (Fim::Desconectado(Etapa::Copiando), 1));
+    }
+
+    #[test]
+    fn disco_que_some_na_conferencia_interrompe_o_backup() {
+        let r = rodar_e_sumir_com_o_disco("sumiu-conferindo", Etapa::Conferindo);
+        assert_eq!((r.fim, r.arquivos), (Fim::Desconectado(Etapa::Conferindo), 3));
+        assert!(r.falhas.is_empty(), "a culpa não é dos arquivos: {:?}", r.falhas);
+    }
+
+    #[test]
+    fn explica_que_o_disco_foi_desconectado() {
+        assert_eq!(motivo(&io::Error::from_raw_os_error(433)), "o disco foi desconectado");
     }
 
     #[test]
