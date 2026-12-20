@@ -25,6 +25,10 @@ th,td{padding:9px 14px;text-align:left;vertical-align:top}
 th{font-size:13px;font-weight:400}
 tr+tr td{border-top:1px solid var(--linha)}
 .v{white-space:nowrap}
+input{width:16px;height:16px;margin:0 10px 0 0;vertical-align:-3px;accent-color:#e65050;cursor:pointer}
+body>table th:first-child{padding-left:40px}
+.feito td{color:var(--apagado);font-weight:400}
+.feito td+td{opacity:.6}
 summary{display:flex;align-items:center;gap:14px;padding:12px 18px;cursor:pointer}
 summary::-webkit-details-marker{display:none}
 summary svg{flex:none}
@@ -37,7 +41,8 @@ footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--linha);font-s
 @media print{:root{color-scheme:light}button{display:none}body{max-width:none;padding:0;font-size:11px}th,td{padding:3px 8px}tr{break-inside:avoid}}
 </style>
 <header><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="56"><rect width="20" height="20" rx="4" fill="#34333b"/><path d="M4.1 5.9 15.9 4.1 14.5 15.9M15.9 4.1 4.1 15.9" fill="none" stroke="#e65050" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg><div><h1>Programas que estavam instalados</h1><p>{{nome}}, em {{data}}</p></div><button hidden>Copiar lista</button></header>
-<p class="painel aviso">Use esta lista para saber o que instalar de novo.<br>
+<p class="painel aviso">Use esta lista para saber o que instalar de novo. Não precisa instalar tudo: só o que você ainda usa.<br>
+Se quiser, marque o que já instalou, para ter o controle do que falta.<br>
 <b>Ela é só uma lista: os programas não foram copiados.</b></p>
 {{grupos}}
 <h2>Sentiu falta de algum?</h2>
@@ -81,4 +86,23 @@ b.onclick = function () {
   setTimeout(function () { b.textContent = 'Copiar lista' }, 2000)
 }
 b.hidden = false
+// Uma caixinha em cada programa, para marcar o que já foi instalado de novo. Os componentes
+// ficam sem: quase todos voltam sozinhos. O navegador guarda as marcações desta lista.
+var chave = 'Backupper ' + document.querySelector('header p').textContent, feitos = {}
+try { feitos = JSON.parse(localStorage[chave] || '{}') } catch (e) {}
+document.querySelectorAll('body>table tr').forEach(function (tr) {
+  var nome = tr.textContent, c = document.createElement('input')
+  if (tr.cells[0].tagName == 'TH') return
+  c.type = 'checkbox'
+  c.title = 'Já instalei de novo'
+  c.checked = !!feitos[nome]
+  c.onchange = function () {
+    tr.className = c.checked ? 'feito' : ''
+    if (c.checked) feitos[nome] = 1
+    else delete feitos[nome]
+    try { localStorage[chave] = JSON.stringify(feitos) } catch (e) {}
+  }
+  c.onchange()
+  tr.cells[0].insertBefore(c, tr.cells[0].firstChild)
+})
 </script>

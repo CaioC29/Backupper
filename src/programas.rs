@@ -367,6 +367,7 @@ mod testes {
         assert!(pagina.starts_with("<!DOCTYPE html>"));
         assert!(pagina.contains("<p>PC-DA-SALA, em 20/12/2026</p>"));
         assert!(pagina.contains("os programas não foram copiados"));
+        assert!(pagina.contains("Não precisa instalar tudo"));
         let onde = |texto: &str| pagina.find(texto).unwrap_or_else(|| panic!("falta {texto}"));
         assert!(onde("<h2>Programas <i>2</i></h2>") < onde("<h2>Da Steam <i>1</i></h2>"));
         assert!(onde("<h2>Da Steam <i>1</i></h2>") < onde("<h2>Componentes e drivers <i>1</i></h2>"));
