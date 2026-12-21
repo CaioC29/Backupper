@@ -6,6 +6,12 @@ Como usar: antes de lançar uma versão, crie uma seção no topo com o título
 texto da seção para a página da Release. Escreva para quem usa o programa.
 -->
 
+## 1.0.0
+
+### Melhorias
+
+- **Sites salvos como aplicativos:** na lista de programas, os sites que você salvou como aplicativo no navegador, como o WhatsApp Web ou o Planilhas Google, ficam num grupo próprio. Eles não precisam ser baixados: é só abrir o site de novo.
+
 ## 1.0.0-beta.4
 
 ### Novidades

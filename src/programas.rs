@@ -17,6 +17,7 @@ enum Grupo {
     Programas,
     Steam,
     Epic,
+    Sites,
     Componentes,
 }
 
@@ -80,12 +81,17 @@ fn ler(raiz: HKEY, bits: REG_SAM_FLAGS) -> Vec<Programa> {
             || valor(&chave, &sub, w!("ParentKeyName")).is_some()
             || ajuste_do_windows(&chave_dele);
         if let Some(nome) = valor(&chave, &sub, w!("DisplayName")).filter(|_| !escondido) {
-            programas.push(Programa {
-                grupo: grupo(&chave_dele, &nome),
-                nome,
-                versao: valor(&chave, &sub, w!("DisplayVersion")).unwrap_or_default(),
-                fabricante: valor(&chave, &sub, w!("Publisher")).unwrap_or_default(),
-            });
+            let desinstalar = valor(&chave, &sub, w!("UninstallString")).unwrap_or_default();
+            let grupo = grupo(&chave_dele, &nome, &desinstalar);
+            let mut versao = valor(&chave, &sub, w!("DisplayVersion")).unwrap_or_default();
+            let mut fabricante = valor(&chave, &sub, w!("Publisher")).unwrap_or_default();
+            if grupo == Grupo::Sites {
+                // A versão é sempre "1.0", e no lugar do fabricante vem a pasta do navegador:
+                // "Google\Chrome" vira "Google Chrome"
+                versao.clear();
+                fabricante = fabricante.replace('\\', " ");
+            }
+            programas.push(Programa { grupo, nome, versao, fabricante });
         }
     }
     programas
@@ -121,9 +127,9 @@ fn numero(chave: &Chave, sub: &[u16], nome: *const u16) -> Option<u32> {
     (resposta == 0).then_some(numero)
 }
 
-/// `chave` é o nome da chave do programa no registro. O Windows não diz o tipo de cada um:
-/// na dúvida, é um programa, que fica no grupo mais lido.
-fn grupo(chave: &str, nome: &str) -> Grupo {
+/// `chave` é o nome da chave do programa no registro e `desinstalar`, o comando que o remove.
+/// O Windows não diz o tipo de cada um: na dúvida, é um programa, que fica no grupo mais lido.
+fn grupo(chave: &str, nome: &str, desinstalar: &str) -> Grupo {
     const PISTAS: [&str; 14] = [
         "microsoft visual c++", "redistributable", "redistribuível", "runtime", "run time", ".net framework",
         "webview2", "directx", "physx", "chipset", "windows sdk", "windows software development kit",
@@ -131,6 +137,11 @@ fn grupo(chave: &str, nome: &str) -> Grupo {
     ];
     if chave.starts_with("Steam App ") {
         return Grupo::Steam;
+    }
+    // Um site salvo como aplicativo no Chrome (ou em outro navegador feito a partir dele): só
+    // eles se desinstalam assim. Não se baixam: basta abrir o site de novo.
+    if desinstalar.contains("--uninstall-app-id") {
+        return Grupo::Sites;
     }
     let nome = nome.to_lowercase();
     // Um driver traz o fabricante antes; "Driver Booster", por exemplo, é um programa
@@ -243,7 +254,12 @@ fn secao(lista: &[Programa], grupo: Grupo, titulo: &str, explicacao: &str) -> St
     if versao || fabricante {
         tabela += "<tr><th>Nome";
         tabela += if versao { "<th>Versão" } else { "" };
-        tabela += if fabricante { "<th>Fabricante" } else { "" };
+        // Nos sites, no lugar do fabricante vem o navegador em que foram salvos
+        tabela += match (fabricante, grupo) {
+            (false, _) => "",
+            (true, Grupo::Sites) => "<th>Navegador",
+            (true, _) => "<th>Fabricante",
+        };
         tabela += "\n";
     }
     for p in &itens {
@@ -278,6 +294,10 @@ pub fn pagina(nome: &str, data: &str, lista: &[Programa]) -> String {
         secao(lista, Grupo::Steam, "Da Steam", "Instale a Steam e entre na conta para baixar de novo."),
         secao(lista, Grupo::Epic, "Da Epic Games", "Instale a Epic Games e entre na conta para baixar de novo."),
         secao(
+            lista, Grupo::Sites, "Sites salvos como aplicativos",
+            "Não precisa baixar: é só abrir o site no navegador e, se quiser, salvar como aplicativo de novo.",
+        ),
+        secao(
             lista, Grupo::Componentes, "Componentes e drivers",
             "A maioria volta sozinha, pelo Windows ou junto com os programas. Consulte só se algo não funcionar depois de formatar.",
         ),
@@ -299,8 +319,17 @@ mod testes {
 
     #[test]
     fn separa_em_grupos_so_o_que_tem_certeza() {
-        assert_eq!(grupo("Steam App 620", "Portal 2"), Grupo::Steam);
-        assert_eq!(grupo("Steam App 1", "Driver Simulator Runtime"), Grupo::Steam); // a loja vale mais que o nome
+        const DESINSTALAR: &str = r#""C:\Program Files\Exemplo\uninstall.exe" /S"#;
+        assert_eq!(grupo("Steam App 620", "Portal 2", ""), Grupo::Steam);
+        assert_eq!(grupo("Steam App 1", "Driver Simulator Runtime", ""), Grupo::Steam); // a loja vale mais que o nome
+        // Sites salvos como aplicativos: o comando de remover é do navegador, com o código do app
+        let site = r#""C:\Program Files\Google\Chrome\Application\chrome_proxy.exe" --profile-directory=Default --uninstall-app-id=aghbiahbpaijignceidepookljebhfak"#;
+        assert_eq!(grupo("2d7c4f0a9b1e", "WhatsApp Web", site), Grupo::Sites);
+        assert_eq!(grupo("{ABC}", "Planilhas Runtime", site), Grupo::Sites); // vale mais que o nome
+        // O próprio Chrome e programas que se removem pelo Chrome continuam onde estavam
+        let chrome = r#""C:\Program Files\Google\Chrome\Application\159.0\Installer\setup.exe" --uninstall --channel=stable"#;
+        assert_eq!(grupo("Google Chrome", "Google Chrome", chrome), Grupo::Programas);
+        assert_eq!(grupo("{ABC}", "VLC media player", DESINSTALAR), Grupo::Programas);
         for nome in [
             "Microsoft Visual C++ 2013 Redistributable (x64) - 12.0.40664",
             "NVIDIA Driver de gráficos 621.01",
@@ -311,11 +340,11 @@ mod testes {
             "Microsoft Windows Desktop Runtime - 8.0.1 (x64)",
             "Windows Software Development Kit - Windows 10.0.26100.9457",
         ] {
-            assert_eq!(grupo("{ABC}", nome), Grupo::Componentes, "{nome}");
+            assert_eq!(grupo("{ABC}", nome, DESINSTALAR), Grupo::Componentes, "{nome}");
         }
         // Na dúvida, é um programa
         for nome in ["VLC media player", "Driver Booster 11", "Battlefield 1", "Microsoft Visual Studio Code (User)"] {
-            assert_eq!(grupo("{ABC}", nome), Grupo::Programas, "{nome}");
+            assert_eq!(grupo("{ABC}", nome, DESINSTALAR), Grupo::Programas, "{nome}");
         }
     }
 
@@ -396,6 +425,7 @@ mod testes {
             programa(Programas, "VLC", "3.0", "VideoLAN"),
             programa(Steam, "Portal 2", "", "Valve"),
             programa(Componentes, "DirectX", "9.0", ""),
+            programa(Sites, "WhatsApp Web", "", "Google Chrome"),
         ]);
         assert!(pagina.starts_with("<!DOCTYPE html>"));
         assert!(pagina.contains("<p>PC-DA-SALA, em 20/12/2026</p>"));
@@ -405,7 +435,10 @@ mod testes {
         assert_eq!(pagina.matches(r#"<a href="https://github.com/CaioC29/Backupper""#).count(), 2);
         let onde = |texto: &str| pagina.find(texto).unwrap_or_else(|| panic!("falta {texto}"));
         assert!(onde("<h2>Programas <i>2</i></h2>") < onde("<h2>Da Steam <i>1</i></h2>"));
-        assert!(onde("<h2>Da Steam <i>1</i></h2>") < onde("<h2>Componentes e drivers <i>1</i></h2>"));
+        assert!(onde("<h2>Da Steam <i>1</i></h2>") < onde("<h2>Sites salvos como aplicativos <i>1</i></h2>"));
+        assert!(onde("<h2>Sites salvos") < onde("<h2>Componentes e drivers <i>1</i></h2>"));
+        // Nos sites, a coluna é do navegador, sem versão
+        assert!(pagina.contains("<tr><th>Nome<th>Navegador\n<tr><td>WhatsApp Web<td>Google Chrome\n"));
         assert!(!pagina.contains("<h2>Da Epic"), "grupo vazio não aparece");
         // Os componentes ficam fechados
         assert!(onde("<details") < onde("<h2>Componentes") && onde("DirectX") < onde("</details>"));
