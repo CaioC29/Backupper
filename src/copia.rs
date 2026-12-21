@@ -222,7 +222,7 @@ fn listar_programas(destino: &Path, nome: &str) -> bool {
     })
 }
 
-/// Ex.: "D:\Backup PC-DA-SALA 2026-12-19 16h30 (incompleto)"
+/// Ex.: "D:\Backup PC-DA-SALA 19-12-2026 16h30 (incompleto)"
 fn criar_pasta(raiz: &Path, nome: &str) -> io::Result<PathBuf> {
     let (inicio, hora) = (nome_da_pasta(nome), agora().1);
     for tentativa in 1.. {
@@ -240,11 +240,17 @@ fn criar_pasta(raiz: &Path, nome: &str) -> io::Result<PathBuf> {
     unreachable!()
 }
 
-/// A data e a hora, como aparecem no nome da pasta
+/// A data e a hora, como aparecem no nome da pasta: dia, mês e ano, como no Brasil. Com
+/// traço, porque o Windows não aceita a barra no nome. Ex.: ("21-12-2026", "16h30")
 pub fn agora() -> (String, String) {
     let mut t = unsafe { std::mem::zeroed() };
     unsafe { GetLocalTime(&mut t) };
-    (format!("{}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay), format!("{:02}h{:02}", t.wHour, t.wMinute))
+    (format!("{:02}-{:02}-{}", t.wDay, t.wMonth, t.wYear), format!("{:02}h{:02}", t.wHour, t.wMinute))
+}
+
+/// A data para ler, fora do nome de arquivos: "21-12-2026" vira "21/12/2026"
+pub fn data_com_barras(data: &str) -> String {
+    data.replace('-', "/")
 }
 
 // ---------------------------------------------------------------------------
@@ -541,6 +547,7 @@ fn finalizar(destino: &Path, origens: &[Origem], resultado: &mut Resultado) {
 
 fn relatorio(origens: &[Origem], resultado: &Resultado) -> String {
     let (data, hora) = agora();
+    let data = data_com_barras(&data);
     let situacao = match &resultado.fim {
         Fim::Conferido => "cópia terminada e conferida",
         Fim::SemConferir => "cópia terminada, mas NÃO conferida",
@@ -766,6 +773,17 @@ mod testes {
     }
 
     #[test]
+    fn a_data_vem_com_dia_mes_e_ano() {
+        let (data, hora) = agora();
+        let partes: Vec<&str> = data.split('-').collect();
+        assert_eq!(partes.iter().map(|p| p.len()).collect::<Vec<_>>(), [2, 2, 4], "{data}");
+        assert!((1..=31).contains(&partes[0].parse::<u32>().unwrap()), "{data}");
+        assert!((1..=12).contains(&partes[1].parse::<u32>().unwrap()), "{data}");
+        assert_eq!(hora.len(), 5, "{hora}");
+        assert_eq!(data_com_barras("21-12-2026"), "21/12/2026");
+    }
+
+    #[test]
     fn a_pasta_usa_o_nome_escolhido() {
         let t = Temp::nova("nome");
         fs::write(t.origem().join("a.txt"), "a").unwrap();
@@ -780,6 +798,7 @@ mod testes {
         // O relatório guarda o nome verdadeiro do PC
         let relatorio = fs::read_to_string(destino.join("Relatório do backup.txt")).unwrap();
         assert!(relatorio.contains(&format!("PC: {}", nome_do_pc())), "{relatorio}");
+        assert!(relatorio.contains(&format!("Terminado em: {} ", data_com_barras(&agora().0))), "{relatorio}");
         // O mesmo nome, em seguida, vai para outra pasta
         assert_ne!(rodar("Notebook da Ana").destino.unwrap(), destino);
     }

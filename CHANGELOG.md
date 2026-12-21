@@ -11,6 +11,7 @@ texto da seção para a página da Release. Escreva para quem usa o programa.
 ### Melhorias
 
 - **Sites salvos como aplicativos:** na lista de programas, os sites que você salvou como aplicativo no navegador, como o WhatsApp Web ou o Planilhas Google, ficam num grupo próprio. Eles não precisam ser baixados: é só abrir o site de novo.
+- **Data no formato do Brasil:** o nome da pasta do backup e o da lista de programas agora mostram dia, mês e ano, como em "Backup Notebook da Ana 21-12-2026 16h30". No relatório, a data aparece como 21/12/2026.
 
 ## 1.0.0-beta.4
 

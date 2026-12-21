@@ -286,9 +286,9 @@ fn secao(lista: &[Programa], grupo: Grupo, titulo: &str, explicacao: &str) -> St
 }
 
 /// A página que vai na pasta do backup. Serve para quem formata e para o dono do PC. É um
-/// arquivo só, que abre em qualquer navegador, sem internet. `data` é como "2026-12-20".
+/// arquivo só, que abre em qualquer navegador, sem internet. `data` é como "20-12-2026".
 pub fn pagina(nome: &str, data: &str, lista: &[Programa]) -> String {
-    let data = data.split('-').rev().collect::<Vec<_>>().join("/");
+    let data = crate::copia::data_com_barras(data);
     let grupos = [
         secao(lista, Grupo::Programas, "Programas", ""),
         secao(lista, Grupo::Steam, "Da Steam", "Instale a Steam e entre na conta para baixar de novo."),
@@ -420,7 +420,7 @@ mod testes {
     #[test]
     fn a_pagina_tem_os_grupos_e_so_as_colunas_usadas() {
         use Grupo::*;
-        let pagina = pagina("PC-DA-SALA", "2026-12-20", &[
+        let pagina = pagina("PC-DA-SALA", "20-12-2026", &[
             programa(Programas, "Sem nada", "", ""),
             programa(Programas, "VLC", "3.0", "VideoLAN"),
             programa(Steam, "Portal 2", "", "Valve"),
@@ -453,7 +453,7 @@ mod testes {
 
     #[test]
     fn um_nome_estranho_nao_estraga_a_pagina() {
-        let pagina = pagina("Ana & Cia", "2026-12-20", &[
+        let pagina = pagina("Ana & Cia", "20-12-2026", &[
             programa(Grupo::Programas, "<script>alert(1)</script>", "<b>", "R&D {{nome}}"),
         ]);
         assert!(pagina.contains("<p>Ana &amp; Cia, em"));
