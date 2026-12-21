@@ -6,7 +6,7 @@ Como usar: antes de lançar uma versão, crie uma seção no topo com o título
 texto da seção para a página da Release. Escreva para quem usa o programa.
 -->
 
-## 1.0.0
+## 1.0.0-beta.5
 
 ### Melhorias
 
