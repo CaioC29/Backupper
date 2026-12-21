@@ -35,9 +35,12 @@ input{width:16px;height:16px;margin:0 10px 0 -26px;vertical-align:-3px;accent-co
 body>table tr>:first-child{padding-left:40px}
 .feito td{color:var(--apagado);font-weight:400}
 .feito td+td{opacity:.6}
-a{float:right;margin:4px 0 0 12px;line-height:0;color:var(--apagado);opacity:.45}
-tr:hover a,a:focus{opacity:1}
-a:hover{color:#e65050}
+td a{float:right;margin:4px 0 0 12px;line-height:0;color:var(--apagado);opacity:.45}
+tr:hover td a,td a:focus{opacity:1}
+td a:hover{color:#e65050}
+header>a{line-height:0}
+footer a{color:#e65050;font-weight:600;text-decoration:none}
+footer a:hover{text-decoration:underline}
 summary{display:flex;align-items:center;gap:14px;padding:12px 18px;cursor:pointer}
 summary::-webkit-details-marker{display:none}
 summary svg{flex:none}
@@ -47,9 +50,9 @@ details table{margin:0;border-width:1px 0 0;border-radius:0;background:none}
 ul{margin:4px 0 0;padding-left:20px}
 footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--linha);font-size:13px}
 @media(max-width:560px){body{padding:22px 12px}th{display:none}td{display:block;padding:0 12px}tr td+td{border:0}td:first-child{padding-top:8px}td:last-child{padding-bottom:8px}body>table td{padding-left:40px}}
-@media print{:root{color-scheme:light}button,a{display:none}body{max-width:none;padding:0;font-size:11px}th,td{padding:3px 8px}tr{break-inside:avoid}}
+@media print{:root{color-scheme:light}button,td a{display:none}body{max-width:none;padding:0;font-size:11px}th,td{padding:3px 8px}tr{break-inside:avoid}}
 </style>
-<header><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="56"><rect width="20" height="20" rx="4" fill="#34333b"/><path d="M4.1 5.9 15.9 4.1 14.5 15.9M15.9 4.1 4.1 15.9" fill="none" stroke="#e65050" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg><div><h1>Programas que estavam instalados</h1><p>{{nome}}, em {{data}}</p></div><span class=botoes><button id=limpar hidden>Desmarcar tudo</button><button id=copiar hidden>Copiar lista</button></span></header>
+<header><a href="https://github.com/CaioC29/Backupper" target="_blank" rel="noreferrer" title="Página do Backupper"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="56"><rect width="20" height="20" rx="4" fill="#34333b"/><path d="M4.1 5.9 15.9 4.1 14.5 15.9M15.9 4.1 4.1 15.9" fill="none" stroke="#e65050" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg></a><div><h1>Programas que estavam instalados</h1><p>{{nome}}, em {{data}}</p></div><span class=botoes><button id=limpar hidden>Desmarcar tudo</button><button id=copiar hidden>Copiar lista</button></span></header>
 <div class="painel aviso">
 <p class=topo>Use esta lista para ajudar a saber o que instalar de novo.
 <p>Instale só o que você vai usar.
@@ -66,7 +69,7 @@ footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--linha);font-s
 <li>alguns jogos de outras lojas, além da Steam e da Epic Games
 <li>os instalados só para outro usuário do PC
 </ul>
-<footer>Lista feita pelo Backupper</footer>
+<footer>Lista feita pelo <a href="https://github.com/CaioC29/Backupper" target="_blank" rel="noreferrer">Backupper</a></footer>
 <script>
 var b = document.getElementById('copiar')
 // A tabela em texto, com as colunas alinhadas

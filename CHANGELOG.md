@@ -11,7 +11,7 @@ texto da seção para a página da Release. Escreva para quem usa o programa.
 ### Novidades
 
 - **Nome da pasta do backup:** em **Mudar**, troque o nome do PC por outro mais fácil de reconhecer, como "Notebook da Ana". A data e a hora continuam automáticas.
-- **Lista de programas instalados:** cada backup traz o arquivo `Programas instalados.html`, para você saber o que instalar de novo. É uma página que abre no navegador, sem precisar de internet. Ela separa os programas, o que veio da Steam e da Epic Games, e os componentes do sistema. Se quiser, marque cada programa que já instalou de novo, para saber o que falta, e use a lupa ao lado do nome para pesquisá-lo no Google. O botão **Copiar lista** copia tudo em texto, para colar no Bloco de Notas. É só a lista: os programas não são copiados. Para salvar só ela, desmarque todas as pastas; se não quiser a lista, desmarque a caixinha.
+- **Lista de programas instalados:** cada backup traz o arquivo `Programas instalados.html`, para você saber o que instalar de novo. É uma página que abre no navegador, sem precisar de internet. Ela separa os programas, o que veio da Steam e da Epic Games, e os componentes do sistema. Se quiser, marque cada programa que já instalou de novo, para saber o que falta, e use a lupa ao lado do nome para pesquisá-lo no Google. O botão **Copiar lista** copia tudo em texto, para colar no Bloco de Notas. Quem receber a lista encontra o Backupper pelo link no fim da página. É só a lista: os programas não são copiados. Para salvar só ela, desmarque todas as pastas; se não quiser a lista, desmarque a caixinha.
 - **Andamento no ícone da barra de tarefas:** acompanhe o backup com a janela minimizada. No fim, o ícone pisca e, se algo falhou, fica amarelo ou vermelho.
 
 ### Melhorias

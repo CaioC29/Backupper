@@ -401,6 +401,8 @@ mod testes {
         assert!(pagina.contains("<p>PC-DA-SALA, em 20/12/2026</p>"));
         assert!(pagina.contains("os programas não foram copiados"));
         assert!(pagina.contains("Instale só o que você vai usar"));
+        // O ícone do topo e o nome no rodapé levam à página do projeto
+        assert_eq!(pagina.matches(r#"<a href="https://github.com/CaioC29/Backupper""#).count(), 2);
         let onde = |texto: &str| pagina.find(texto).unwrap_or_else(|| panic!("falta {texto}"));
         assert!(onde("<h2>Programas <i>2</i></h2>") < onde("<h2>Da Steam <i>1</i></h2>"));
         assert!(onde("<h2>Da Steam <i>1</i></h2>") < onde("<h2>Componentes e drivers <i>1</i></h2>"));
