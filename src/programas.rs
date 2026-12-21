@@ -238,7 +238,8 @@ fn secao(lista: &[Programa], grupo: Grupo, titulo: &str, explicacao: &str) -> St
     let versao = itens.iter().any(|p| !p.versao.is_empty());
     let fabricante = itens.iter().any(|p| !p.fabricante.is_empty());
     // O HTML dispensa fechar as linhas e as colunas: a página fica bem menor
-    let mut tabela = String::from("<table>\n");
+    // A página põe a lupa de pesquisar só na tabela dos programas
+    let mut tabela = String::from(if grupo == Grupo::Programas { "<table id=programas>\n" } else { "<table>\n" });
     if versao || fabricante {
         tabela += "<tr><th>Nome";
         tabela += if versao { "<th>Versão" } else { "" };
@@ -278,7 +279,7 @@ pub fn pagina(nome: &str, data: &str, lista: &[Programa]) -> String {
         secao(lista, Grupo::Epic, "Da Epic Games", "Instale a Epic Games e entre na conta para baixar de novo."),
         secao(
             lista, Grupo::Componentes, "Componentes e drivers",
-            "A maioria volta sozinha. Consulte só se algo não funcionar depois de formatar.",
+            "A maioria volta sozinha, pelo Windows ou junto com os programas. Consulte só se algo não funcionar depois de formatar.",
         ),
     ];
     // Os grupos por último: assim, nada do nome de um programa é trocado por engano
@@ -399,14 +400,15 @@ mod testes {
         assert!(pagina.starts_with("<!DOCTYPE html>"));
         assert!(pagina.contains("<p>PC-DA-SALA, em 20/12/2026</p>"));
         assert!(pagina.contains("os programas não foram copiados"));
-        assert!(pagina.contains("Não precisa instalar tudo"));
+        assert!(pagina.contains("Instale só o que você vai usar"));
         let onde = |texto: &str| pagina.find(texto).unwrap_or_else(|| panic!("falta {texto}"));
         assert!(onde("<h2>Programas <i>2</i></h2>") < onde("<h2>Da Steam <i>1</i></h2>"));
         assert!(onde("<h2>Da Steam <i>1</i></h2>") < onde("<h2>Componentes e drivers <i>1</i></h2>"));
         assert!(!pagina.contains("<h2>Da Epic"), "grupo vazio não aparece");
         // Os componentes ficam fechados
         assert!(onde("<details") < onde("<h2>Componentes") && onde("DirectX") < onde("</details>"));
-        assert!(pagina.contains("<tr><th>Nome<th>Versão<th>Fabricante\n<tr><td>Sem nada<td class=v><td>\n"));
+        assert!(pagina.contains("<table id=programas>\n<tr><th>Nome<th>Versão<th>Fabricante\n<tr><td>Sem nada<td class=v><td>\n"));
+        assert_eq!(pagina.matches("id=programas").count(), 1, "só a tabela dos programas tem a lupa");
         assert!(pagina.contains("<tr><td>VLC<td class=v>3.0<td>VideoLAN\n"));
         // A Steam não diz a versão: sem coluna vazia no meio
         assert!(pagina.contains("<tr><th>Nome<th>Fabricante\n<tr><td>Portal 2<td>Valve\n"));
