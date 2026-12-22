@@ -2,7 +2,7 @@
 
 use std::{
     ffi::{OsStr, OsString},
-    fs::{self, Metadata},
+    fs::{self, DirEntry, Metadata},
     io,
     os::windows::{
         ffi::{OsStrExt, OsStringExt},
@@ -121,6 +121,15 @@ pub fn percorrer(raiz: &Path, menos: Option<&Path>, mut ver: impl FnMut(Item) ->
     }
 }
 
+// Atributos de arquivos e pastas
+const OCULTO: u32 = 0x2;
+const SISTEMA: u32 = 0x4;
+
+/// Se foi o próprio Windows que criou: ele marca o que é dele como oculto e de sistema.
+fn do_windows(dados: &Metadata) -> bool {
+    dados.file_attributes() & (OCULTO | SISTEMA) == OCULTO | SISTEMA
+}
+
 fn so_na_nuvem(dados: &Metadata) -> bool {
     const OFFLINE: u32 = 0x1000;
     const BAIXAR_AO_ABRIR: u32 = 0x40_0000; // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
@@ -173,6 +182,7 @@ pub fn procurar_outras() -> Achados {
     };
     let mut pastas = na_raiz(&raiz);
     pastas.extend(soltas(&pessoa));
+    pastas.extend(publica(&pessoa));
     Achados { pastas, outras_contas: outras_contas(&pessoa) }
 }
 
@@ -195,6 +205,17 @@ fn soltas(pessoa: &Path) -> Vec<PathBuf> {
     com_algo(a_vista(pessoa, |nome| !nome.starts_with(['.', '$']) && !nome.starts_with("onedrive") && !IGNORAR.contains(&nome)))
 }
 
+/// A Pasta Pública, que as contas do PC usam para trocar arquivos. Só se houver algo nela.
+fn publica(pessoa: &Path) -> Option<PathBuf> {
+    let pasta = pessoa.with_file_name("Public");
+    let arquivo_solto = |item: DirEntry| {
+        item.metadata().is_ok_and(|d| d.is_file() && d.file_attributes() & (OCULTO | SISTEMA) == 0)
+    };
+    let em_uso = fs::read_dir(&pasta).ok()?.flatten().any(arquivo_solto)
+        || !com_algo(a_vista(&pasta, |nome| nome != "xboxgamingapp")).is_empty();
+    em_uso.then_some(pasta)
+}
+
 /// `pessoa` é a pasta de quem está usando o programa: as outras contas ficam ao lado dela.
 fn outras_contas(pessoa: &Path) -> Vec<String> {
     let Some(contas) = pessoa.parent() else { return vec![] };
@@ -213,7 +234,6 @@ fn outras_contas(pessoa: &Path) -> Vec<String> {
 /// As pastas que o Explorer mostra dentro desta, em ordem alfabética. `serve` recebe o nome
 /// em minúsculas.
 fn a_vista(pasta: &Path, serve: impl Fn(&str) -> bool) -> Vec<PathBuf> {
-    const OCULTA_OU_SISTEMA: u32 = 0x2 | 0x4;
     let mut achadas: Vec<PathBuf> = fs::read_dir(pasta)
         .into_iter()
         .flatten()
@@ -221,7 +241,7 @@ fn a_vista(pasta: &Path, serve: impl Fn(&str) -> bool) -> Vec<PathBuf> {
         .filter(|item| serve(&item.file_name().to_string_lossy().to_lowercase()))
         .filter(|item| {
             item.metadata().is_ok_and(|d| {
-                d.is_dir() && !d.is_symlink() && d.file_attributes() & OCULTA_OU_SISTEMA == 0
+                d.is_dir() && !d.is_symlink() && d.file_attributes() & (OCULTO | SISTEMA) == 0
             })
         })
         .map(|item| item.path())
@@ -230,10 +250,10 @@ fn a_vista(pasta: &Path, serve: impl Fn(&str) -> bool) -> Vec<PathBuf> {
     achadas
 }
 
-/// Tira as vazias. O desktop.ini não conta: o Windows o põe sozinho, para guardar o ícone.
+/// Tira as vazias. O que o próprio Windows põe nelas, como o desktop.ini, não conta.
 fn com_algo(mut pastas: Vec<PathBuf>) -> Vec<PathBuf> {
     pastas.retain(|pasta| {
-        fs::read_dir(pasta).is_ok_and(|itens| itens.flatten().any(|i| !i.file_name().eq_ignore_ascii_case("desktop.ini")))
+        fs::read_dir(pasta).is_ok_and(|itens| itens.flatten().any(|i| i.metadata().is_ok_and(|d| !do_windows(&d))))
     });
     pastas
 }
@@ -347,8 +367,17 @@ mod testes {
             }
             Usuarios(pasta)
         }
-        fn esconder(&self, pasta: &str) {
-            assert!(std::process::Command::new("attrib").arg("+h").arg(self.0.join(pasta)).status().unwrap().success());
+        fn esconder(&self, item: &str) {
+            self.marcar(&["+h"], item);
+        }
+        /// Como o Windows marca o que é dele, como o desktop.ini
+        fn marcar_do_windows(&self, item: &str) {
+            self.marcar(&["+h", "+s"], item);
+        }
+        fn marcar(&self, marcas: &[&str], item: &str) {
+            // /l: num atalho, marca ele mesmo, e não a pasta para onde leva
+            let comando = std::process::Command::new("attrib").args(marcas).arg(self.0.join(item)).arg("/l").status();
+            assert!(comando.unwrap().success());
         }
     }
     impl Drop for Usuarios {
@@ -363,9 +392,29 @@ mod testes {
         ]);
         fs::create_dir(u.0.join("Ana/Vazia")).unwrap();
         u.esconder("Ana/AppData");
+        u.marcar_do_windows("Ana/Contacts/desktop.ini");
         let achadas: Vec<String> = soltas(&u.0.join("Ana")).iter().map(|p| nome_de(p)).collect();
         assert_eq!(achadas, ["Projetos", "Saved Games"]);
         assert!(soltas(&u.0.join("não existe")).is_empty());
+    }
+
+    #[test]
+    fn a_pasta_publica_so_aparece_se_estiver_em_uso() {
+        let u = Usuarios::novo("publica", &[
+            "Public/desktop.ini", "Public/Documents/desktop.ini", "Public/Desktop/Programa.lnk", "Public/XboxGamingApp/a",
+        ]);
+        for item in ["desktop.ini", "Documents/desktop.ini"] {
+            u.marcar_do_windows(&format!("Public/{item}"));
+        }
+        u.esconder("Public/Desktop"); // só atalhos de programas
+        let ana = u.0.join("Ana");
+        assert_eq!(publica(&ana), None);
+        fs::write(u.0.join("Public/Documents/receita.txt"), "x").unwrap();
+        assert_eq!(publica(&ana), Some(u.0.join("Public")));
+        fs::remove_file(u.0.join("Public/Documents/receita.txt")).unwrap();
+        fs::write(u.0.join("Public/foto.jpg"), "x").unwrap(); // solto, fora de qualquer pasta
+        assert_eq!(publica(&ana), Some(u.0.join("Public")));
+        assert_eq!(publica(Path::new("")), None);
     }
 
     #[test]
