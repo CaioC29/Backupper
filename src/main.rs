@@ -436,7 +436,7 @@ fn escolher_pastas(fraca: &Fraca, comum: &EstadoComum) {
 
 /// Abre a janela no tamanho ideal ou, se a tela for pequena, no que couber, e no centro.
 fn ajustar_a_tela(janela: &Janela) {
-    const IDEAL: (f32, f32) = (580.0, 882.0); // cabe tudo: três discos e o aviso de versão nova
+    const IDEAL: (f32, f32) = (580.0, 934.0); // cabe tudo: três discos e o aviso de versão nova
     const BARRA_DE_TITULO: f32 = 40.0;
     let mut area = RECT::default();
     let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut area as *mut _ as _, 0) };

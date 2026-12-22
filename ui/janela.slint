@@ -89,7 +89,7 @@ component Linha inherits Rectangle {
     callback acionada;
     callback apagada; // tecla Delete
 
-    height: 44px;
+    height: 48px;
     background: root.clicavel && toque.has-hover ? Cores.sobre : transparent;
     animate background { duration: 120ms; }
 
@@ -139,8 +139,8 @@ component Caixinha inherits VerticalLayout {
     in property <Marca> marca;
     alignment: center;
     Rectangle {
-        width: 18px;
-        height: 18px;
+        width: 20px;
+        height: 20px;
         border-radius: 4px;
         border-width: root.marca == Marca.vazia ? 1.5px : 0px;
         border-color: Cores.controle;
@@ -252,20 +252,20 @@ component NomeDetalhe inherits VerticalLayout {
     horizontal-stretch: 1;
     Text {
         text: root.nome;
-        font-size: 14px;
+        font-size: 16px;
         color: Cores.texto;
         overflow: elide;
     }
     Text {
         text: root.detalhe;
-        font-size: 12px;
+        font-size: 14px;
         color: root.alerta ? Cores.alerta : Cores.apagado;
         overflow: elide;
     }
 }
 
 component Titulo inherits Text {
-    font-size: 17px;
+    font-size: 19px;
     font-weight: 600;
     color: Cores.texto;
 }
@@ -430,7 +430,7 @@ component LinhaDePasta inherits Linha {
         text: root.pasta.tamanho;
         vertical-alignment: center;
         horizontal-alignment: right;
-        font-size: 14px;
+        font-size: 16px;
         color: root.pasta.pronta && root.pasta.marca == Marca.cheia ? Cores.texto : Cores.apagado;
     }
     HorizontalLayout {
@@ -470,8 +470,8 @@ component LinhaDoNome inherits VerticalLayout {
         VerticalLayout {
             alignment: center;
             Image {
-                width: 18px;
-                height: 18px;
+                width: 20px;
+                height: 20px;
                 source: @image-url("icones/pasta.svg");
                 colorize: Cores.apagado;
             }
@@ -483,14 +483,14 @@ component LinhaDoNome inherits VerticalLayout {
         Text {
             text: "Mudar";
             vertical-alignment: center;
-            font-size: 14px;
+            font-size: 16px;
             font-weight: 600;
             color: Cores.destaque;
         }
     }
     // O que fica em volta do campo mostra que só o meio do nome muda
     if root.editando: HorizontalLayout {
-        height: 44px;
+        height: 48px;
         padding-left: 14px;
         padding-right: 14px;
         spacing: 10px;
@@ -517,7 +517,7 @@ component LinhaDoNome inherits VerticalLayout {
                     height: 100%;
                     vertical-alignment: center;
                     single-line: true;
-                    font-size: 14px;
+                    font-size: 16px;
                     color: Cores.texto;
                     selection-background-color: Cores.destaque;
                     selection-foreground-color: Cores.no-destaque;
@@ -599,14 +599,14 @@ component Escolha inherits VerticalLayout {
         Text {
             text: root.versao;
             vertical-alignment: center;
-            font-size: 12px;
+            font-size: 13px;
             color: Cores.apagado;
         }
     }
     Rectangle { height: 10px; }
     Painel {
         Linha {
-            height: 38px;
+            height: 36px;
             accessible-role: checkbox;
             accessible-label: "Todas as pastas";
             accessible-checkable: true;
@@ -618,7 +618,7 @@ component Escolha inherits VerticalLayout {
                 horizontal-stretch: 1;
                 text: "Todas as pastas";
                 vertical-alignment: center;
-                font-size: 14px;
+                font-size: 16px;
                 color: Cores.apagado;
             }
         }
@@ -640,8 +640,8 @@ component Escolha inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 Image {
-                    width: 18px;
-                    height: 18px;
+                    width: 20px;
+                    height: 20px;
                     source: root.grupo-aberto ? @image-url("icones/aberto.svg") : @image-url("icones/fechado.svg");
                     colorize: Cores.apagado;
                 }
@@ -658,7 +658,7 @@ component Escolha inherits VerticalLayout {
         }
         for pasta in root.encontradas: LinhaDePasta {
             pasta: pasta;
-            recuo: 30px;
+            recuo: 32px;
             guardar-lugar: root.tem-adicionadas;
             alternar => { root.alternar-pasta(pasta.id); }
             abrir => { root.abrir-da-lista(pasta.id); }
@@ -669,7 +669,7 @@ component Escolha inherits VerticalLayout {
             clicavel: false;
             accessible-role: text;
             accessible-label: "Outro usuário do PC: " + conta + ". " + aviso.detalhe;
-            Rectangle { width: 48px; }
+            Rectangle { width: 52px; }
             VerticalLayout {
                 alignment: center;
                 Image {
@@ -686,12 +686,13 @@ component Escolha inherits VerticalLayout {
             }
         }
         Linha {
+            height: root.recado == "" ? 40px : 48px;
             divisoria: true;
             accessible-role: button;
             accessible-label: "Adicionar pasta";
             accessible-action-default => { if (!root.escolhendo) { root.adicionar-pasta(); } }
             acionada => { if (!root.escolhendo) { root.adicionar-pasta(); } }
-            Rectangle { width: 18px; }
+            Rectangle { width: 20px; }
             VerticalLayout {
                 alignment: center;
                 Image {
@@ -705,7 +706,7 @@ component Escolha inherits VerticalLayout {
                 horizontal-stretch: 1;
                 text: "Adicionar pasta…";
                 vertical-alignment: center;
-                font-size: 14px;
+                font-size: 16px;
                 color: Cores.texto;
             }
             if root.recado != "": NomeDetalhe {
@@ -739,7 +740,7 @@ component Escolha inherits VerticalLayout {
         }
     }
 
-    Rectangle { height: 24px; }
+    Rectangle { height: 20px; }
     Titulo { text: "Onde guardar"; }
     Rectangle { height: 10px; }
     Painel {
@@ -755,7 +756,7 @@ component Escolha inherits VerticalLayout {
             text: "Procurando discos…";
             vertical-alignment: center;
             horizontal-alignment: center;
-            font-size: 14px;
+            font-size: 16px;
             color: Cores.apagado;
         }
         for disco[i] in root.discos: Linha {
@@ -770,9 +771,9 @@ component Escolha inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 Rectangle {
-                    width: 18px;
-                    height: 18px;
-                    border-radius: 9px;
+                    width: 20px;
+                    height: 20px;
+                    border-radius: 10px;
                     border-width: disco.escolhido ? 5px : 1.5px;
                     border-color: disco.escolhido ? Cores.destaque : Cores.controle;
                 }
@@ -1121,7 +1122,7 @@ export component Janela inherits Window {
     background: Cores.fundo;
     default-font-family: "Segoe UI";
     preferred-width: 580px;
-    preferred-height: 882px; // numa tela pequena, ajustar_a_tela (src/main.rs) diminui
+    preferred-height: 934px; // numa tela pequena, ajustar_a_tela (src/main.rs) diminui
     min-width: 440px;
     min-height: 380px;
 
@@ -1216,16 +1217,18 @@ export component Janela inherits Window {
                     Text {
                         text: !root.confirmando ? root.resumo
                             : root.fase == Fase.copiando ? "Cancelar o backup?" : "Pular a conferência?";
-                        font-size: 15px;
+                        font-size: 16px;
                         font-weight: 600;
                         color: Cores.texto;
                         overflow: elide;
                     }
                     Text {
                         text: !root.confirmando ? root.aviso
-                            : root.fase == Fase.copiando ? "O que já foi copiado fica salvo, mas incompleto"
-                            : "Copiado, mas sem a garantia de estar igual";
-                        font-size: 12px;
+                            : root.fase == Fase.copiando ? "Fica salvo só o que já foi copiado"
+                            : "Fica sem a garantia de estar igual";
+                        // O nome da pasta, na tela final, é o texto mais comprido
+                        font-size: root.fase == Fase.fim ? 13px : 14px;
+                        font-weight: root.aviso-alerta ? 600 : 400;
                         color: root.aviso-alerta ? Cores.alerta : Cores.apagado;
                         overflow: elide;
                     }
