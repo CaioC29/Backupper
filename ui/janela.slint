@@ -47,7 +47,7 @@ export struct LinhaFalha {
 }
 
 // `atencao` é o da caixa amarela, que já vem com ele
-export enum IconeDeRecado { atencao, tirar, lista, atalho, nuvem, pasta }
+export enum IconeDeRecado { atencao, tirar, lista, nuvem, pasta }
 
 // Um dos recados da tela final
 export struct LinhaRecado {
@@ -1185,7 +1185,6 @@ component Resultado inherits VerticalLayout {
                 Recado {
                     icone: recado.icone == IconeDeRecado.tirar ? @image-url("icones/tirar.svg")
                         : recado.icone == IconeDeRecado.lista ? @image-url("icones/lista.svg")
-                        : recado.icone == IconeDeRecado.atalho ? @image-url("icones/abrir.svg")
                         : recado.icone == IconeDeRecado.nuvem ? @image-url("icones/nuvem.svg")
                         : @image-url("icones/pasta.svg");
                     titulo: recado.titulo;

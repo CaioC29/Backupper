@@ -1004,13 +1004,6 @@ fn tela_do_fim(estado: &Estado, r: &Resultado) -> TelaDoFim {
     if !titulo_do_aviso.is_empty() {
         avisos.push(recado(IconeDeRecado::Atencao, titulo_do_aviso, detalhe));
     }
-    if falhas > 0 {
-        let titulo = quantos(falhas, "item falhou", "itens falharam");
-        let quais = if falhas == 1 { "qual é" } else { "quais são" };
-        avisos.push(recado(IconeDeRecado::Atencao, titulo, format!("Veja {quais} antes de formatar o PC.")));
-    }
-
-    let mut bom_saber = Vec::new();
     // Sem o disco, não há relatório para ver
     let com_relatorio = |detalhe: &str, n: usize| match &r.fim {
         Fim::Desconectado(_) => detalhe.to_string(),
@@ -1024,8 +1017,15 @@ fn tela_do_fim(estado: &Estado, r: &Resultado) -> TelaDoFim {
             "O que há nas pastas para onde eles levam pode estar fora do backup"
         };
         let titulo = quantos(n as u64, "atalho não foi copiado", "atalhos não foram copiados");
-        bom_saber.push(recado(IconeDeRecado::Atalho, titulo, com_relatorio(detalhe, n)));
+        avisos.push(recado(IconeDeRecado::Atencao, titulo, com_relatorio(detalhe, n) + "."));
     }
+    if falhas > 0 {
+        let titulo = quantos(falhas, "item falhou", "itens falharam");
+        let quais = if falhas == 1 { "qual é" } else { "quais são" };
+        avisos.push(recado(IconeDeRecado::Atencao, titulo, format!("Veja {quais} antes de formatar o PC.")));
+    }
+
+    let mut bom_saber = Vec::new();
     if !r.na_nuvem.is_empty() {
         let n = r.na_nuvem.len();
         let detalhe =
@@ -1058,8 +1058,9 @@ fn tela_do_fim(estado: &Estado, r: &Resultado) -> TelaDoFim {
 
 fn mostrar_resultado(janela: &Janela, estado: &Estado, r: &Resultado) {
     let falhas = r.falhas.len();
-    mostrar_fim(janela, tela_do_fim(estado, r));
-    janela.set_sucesso(r.fim == Fim::Conferido && falhas == 0 && estado.risco() == Risco::Nenhum);
+    let tela = tela_do_fim(estado, r);
+    janela.set_sucesso(tela.avisos.is_empty());
+    mostrar_fim(janela, tela);
 
     let linhas = r.falhas.iter().take(MAXIMO_DE_FALHAS).map(|f| LinhaFalha {
         nome: f.caminho.file_name().unwrap_or(f.caminho.as_os_str()).to_string_lossy().as_ref().into(),
@@ -1453,20 +1454,36 @@ mod testes {
     }
 
     #[test]
-    fn a_tela_final_diz_o_que_ficou_de_fora() {
+    fn atalho_nao_copiado_vira_aviso() {
         let mut r = resultado(Fim::Conferido);
-        assert_eq!(titulos(&tela(&r).bom_saber), [TIRAR]);
-        (r.atalhos, r.na_nuvem) = (vec!["Jogos".into()], vec!["a.txt".into()]);
-        assert_eq!(titulos(&tela(&r).bom_saber), ["1 atalho não foi copiado", "1 arquivo está só no OneDrive", TIRAR]);
-        assert!(tela(&r).bom_saber[..2].iter().all(|r| r.detalhe.contains("Veja qual no relatório")));
-        (r.atalhos, r.na_nuvem) = (vec!["Jogos".into(); 2], vec!["a.txt".into(); 3]);
-        assert_eq!(titulos(&tela(&r).bom_saber), ["2 atalhos não foram copiados", "3 arquivos estão só no OneDrive", TIRAR]);
-        let recados = tela(&r).bom_saber;
-        assert!(recados[..2].iter().all(|r| r.detalhe.contains("Veja quais no relatório")));
-        assert!(recados[0].detalhe.contains("pode estar fora do backup"));
+        r.atalhos = vec!["Jogos".into()];
+        let avisos = tela(&r).avisos;
+        assert_eq!(titulos(&avisos), ["1 atalho não foi copiado"]);
+        assert_eq!(avisos[0].detalhe, "O que há na pasta para onde ele leva pode estar fora do backup. Veja qual no relatório.");
+        r.atalhos.push("Fotos".into());
+        r.falhas.push(falha());
+        let avisos = tela(&r).avisos;
+        // As falhas ficam por último, junto da lista do que falhou
+        assert_eq!(titulos(&avisos), ["2 atalhos não foram copiados", "1 item falhou"]);
+        assert_eq!(avisos[0].detalhe, "O que há nas pastas para onde eles levam pode estar fora do backup. Veja quais no relatório.");
         // Sem o disco, não há relatório para ver
         r.fim = Fim::Desconectado(Etapa::Copiando);
-        assert!(tela(&r).bom_saber.iter().all(|r| !r.detalhe.contains("relatório")));
+        assert!(tela(&r).avisos.iter().all(|a| !a.detalhe.contains("relatório")));
+    }
+
+    #[test]
+    fn a_tela_final_diz_o_que_esta_so_no_onedrive() {
+        let mut r = resultado(Fim::Conferido);
+        assert_eq!(titulos(&tela(&r).bom_saber), [TIRAR]);
+        r.na_nuvem = vec!["a.txt".into()];
+        assert_eq!(titulos(&tela(&r).bom_saber), ["1 arquivo está só no OneDrive", TIRAR]);
+        assert!(tela(&r).bom_saber[0].detalhe.contains("Veja qual no relatório"));
+        r.na_nuvem = vec!["a.txt".into(); 3];
+        assert_eq!(titulos(&tela(&r).bom_saber), ["3 arquivos estão só no OneDrive", TIRAR]);
+        assert!(tela(&r).bom_saber[0].detalhe.contains("Veja quais no relatório"));
+        assert!(tela(&r).avisos.is_empty(), "formatar não apaga a nuvem");
+        r.fim = Fim::Desconectado(Etapa::Copiando);
+        assert!(!tela(&r).bom_saber[0].detalhe.contains("relatório"));
     }
 
     #[test]
