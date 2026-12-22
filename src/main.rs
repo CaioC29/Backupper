@@ -24,7 +24,7 @@ use std::{
 };
 
 use copia::{Andamento, Aviso, Etapa, Fim, Lista, Origem, Pedido, Resultado};
-use discos::Disco;
+use discos::{Disco, Risco};
 use pastas::{Medida, Recusa, nome_de};
 use windows_sys::Win32::{
     Foundation::RECT,
@@ -726,12 +726,13 @@ fn mostrar_escolha(janela: &Janela, estado: &Estado) {
 
     let linhas = estado.discos.iter().flatten().map(|d| LinhaDisco {
         nome: format!("{} ({}:)", d.nome, d.letra).into(),
-        detalhe: if d.do_sistema {
-            "É o disco do Windows: o backup some se você formatar".into()
-        } else {
-            format!("{} livres de {}", tamanho(d.livre), tamanho(d.total)).into()
-        },
-        alerta: d.do_sistema,
+        detalhe: match d.risco {
+            Risco::Nenhum => format!("{} livres de {}", tamanho(d.livre), tamanho(d.total)),
+            Risco::MesmoDisco => format!("{} livres. É o mesmo disco do Windows", tamanho(d.livre)),
+            Risco::DiscoDoWindows => "É o disco do Windows: o backup some se você formatar".into(),
+        }
+        .into(),
+        alerta: d.risco != Risco::Nenhum,
         escolhido: estado.destino == Some(d.letra),
     });
     atualizar(&janela.get_discos(), linhas.collect());
@@ -747,24 +748,58 @@ fn mostrar_escolha(janela: &Janela, estado: &Estado) {
 
     let marcadas: Vec<&Pasta> = estado.a_copiar().into_iter().map(|(_, p)| p).collect();
     let total: u64 = marcadas.iter().map(|p| p.medida.bytes).sum();
-    let maior = marcadas.iter().map(|p| p.medida.maior).max().unwrap_or(0);
-    let contando = marcadas.iter().any(|p| !p.pronta);
-
     let so_a_lista = estado.quer_so_a_lista();
     janela.set_com_lista(!estado.sem_lista);
     janela.set_botao_comecar(if so_a_lista { "Salvar lista" } else { "Fazer backup" }.into());
 
+    let aviso = aviso_da_escolha(estado);
+    janela.set_resumo(if so_a_lista {
+        "Só a lista de programas".into()
+    } else if marcadas.is_empty() {
+        "Nenhuma pasta marcada".into()
+    } else {
+        format!("{}, {}", quantos(marcadas.len() as u64, "pasta", "pastas"), tamanho(total)).into()
+    });
+    janela.set_aviso(aviso.texto.into());
+    janela.set_aviso_alerta(aviso.alerta);
+    janela.set_pode_comecar(aviso.pode_comecar);
+}
+
+/// A frase ao lado do botão de começar, e se ele pode ser clicado
+#[derive(Debug, PartialEq)]
+struct AvisoDaEscolha {
+    texto: String,
+    alerta: bool,
+    pode_comecar: bool,
+}
+
+fn aviso_da_escolha(estado: &Estado) -> AvisoDaEscolha {
+    let marcadas: Vec<&Pasta> = estado.a_copiar().into_iter().map(|(_, p)| p).collect();
+    let total: u64 = marcadas.iter().map(|p| p.medida.bytes).sum();
+    let maior = marcadas.iter().map(|p| p.medida.maior).max().unwrap_or(0);
+    let contando = marcadas.iter().any(|p| !p.pronta);
+    let so_a_lista = estado.quer_so_a_lista();
+
     let mut alerta = false;
     let mut pode_comecar = false;
-    let aviso = match estado.disco_de_destino() {
+    let texto = match estado.disco_de_destino() {
         _ if marcadas.is_empty() && !so_a_lista => "Marque pelo menos uma para continuar".to_string(),
         None if estado.discos.is_none() => "Procurando discos…".into(),
         None => "Conecte um HD externo ou pendrive".into(),
+        // O Windows só deixa criar pastas direto em C:\, e a lista é um arquivo solto
+        Some(d) if so_a_lista && d.risco == Risco::DiscoDoWindows => {
+            alerta = true;
+            "O Windows não deixa salvar a lista aqui".into()
+        }
         // Em destaque, para ninguém achar que está fazendo um backup dos arquivos
-        Some(_) if so_a_lista => {
+        Some(d) if so_a_lista => {
             alerta = true;
             pode_comecar = matches!(estado.so_a_lista, SoALista::Nao);
-            "Nenhuma pasta será copiada".into()
+            if d.risco == Risco::MesmoDisco {
+                "Mesmo disco do Windows: pode sumir se você formatar".into()
+            } else {
+                "Nenhuma pasta será copiada".into()
+            }
         }
         Some(d) if total > d.livre => {
             alerta = true;
@@ -773,24 +808,21 @@ fn mostrar_escolha(janela: &Janela, estado: &Estado) {
         Some(_) if contando => "Calculando o tamanho…".into(),
         Some(d) => {
             pode_comecar = true;
-            alerta = d.fat32 && maior > copia::LIMITE_FAT32;
-            if alerta {
-                format!("{}: usa FAT32, e arquivos de mais de 4 GB ficarão de fora", d.letra)
-            } else {
-                format!("Cabe em {}:, com {} de sobra", d.letra, tamanho(d.livre - total))
+            alerta = true;
+            match d.risco {
+                Risco::DiscoDoWindows => "Disco do Windows: o backup some se você formatar".into(),
+                Risco::MesmoDisco => "Mesmo disco do Windows: pode sumir se você formatar".into(),
+                Risco::Nenhum if d.fat32 && maior > copia::LIMITE_FAT32 => {
+                    format!("{}: usa FAT32, e arquivos de mais de 4 GB ficarão de fora", d.letra)
+                }
+                Risco::Nenhum => {
+                    alerta = false;
+                    format!("Cabe em {}:, com {} de sobra", d.letra, tamanho(d.livre - total))
+                }
             }
         }
     };
-    janela.set_resumo(if so_a_lista {
-        "Só a lista de programas".into()
-    } else if marcadas.is_empty() {
-        "Nenhuma pasta marcada".into()
-    } else {
-        format!("{}, {}", quantos(marcadas.len() as u64, "pasta", "pastas"), tamanho(total)).into()
-    });
-    janela.set_aviso(aviso.into());
-    janela.set_aviso_alerta(alerta);
-    janela.set_pode_comecar(pode_comecar);
+    AvisoDaEscolha { texto, alerta, pode_comecar }
 }
 
 fn mostrar_andamento(janela: &Janela, estado: &Estado, backup: &Backup) {
@@ -890,6 +922,10 @@ fn mostrar_resultado(janela: &Janela, estado: &Estado, r: &Resultado) {
         ),
         Fim::Interrompido(motivo) => (motivo.clone(), format!("O backup ficou incompleto: só {copiados} foram salvos.")),
     };
+    let risco = estado.disco_de_destino().map_or(Risco::Nenhum, |d| d.risco);
+    if matches!(r.fim, Fim::Conferido | Fim::SemConferir) {
+        texto += aviso_de_risco(risco);
+    }
     if r.na_nuvem > 0 {
         texto += &format!(
             " {} só no OneDrive, que continuam na nuvem e não foram copiados.",
@@ -908,7 +944,7 @@ fn mostrar_resultado(janela: &Janela, estado: &Estado, r: &Resultado) {
     }
     janela.set_titulo(titulo.into());
     janela.set_detalhe(texto.into());
-    janela.set_sucesso(r.fim == Fim::Conferido && falhas == 0);
+    janela.set_sucesso(r.fim == Fim::Conferido && falhas == 0 && risco == Risco::Nenhum);
 
     let linhas = r.falhas.iter().take(MAXIMO_DE_FALHAS).map(|f| LinhaFalha {
         nome: f.caminho.file_name().unwrap_or(f.caminho.as_os_str()).to_string_lossy().as_ref().into(),
@@ -934,6 +970,15 @@ fn mostrar_resultado(janela: &Janela, estado: &Estado, r: &Resultado) {
     janela.set_aviso_alerta(false);
 }
 
+/// Para a tela final: o que fazer se o que foi salvo está num disco que some ao formatar.
+fn aviso_de_risco(risco: Risco) -> &'static str {
+    match risco {
+        Risco::Nenhum => "",
+        Risco::MesmoDisco => " Atenção: está no mesmo disco do Windows. Copie para outro disco antes de formatar.",
+        Risco::DiscoDoWindows => " Atenção: está no disco do Windows. Copie para outro disco antes de formatar.",
+    }
+}
+
 /// A tela final de quem salvou só a lista de programas, sem copiar nenhuma pasta
 fn mostrar_lista_salva(janela: &Janela, estado: &Estado, lista: &Result<(PathBuf, usize), String>) {
     let (titulo, mut texto, arquivo) = match lista {
@@ -944,12 +989,16 @@ fn mostrar_lista_salva(janela: &Janela, estado: &Estado, lista: &Result<(PathBuf
         ),
         Err(motivo) => ("Não deu para salvar a lista", format!("O motivo: {motivo}."), String::new()),
     };
+    let risco = estado.disco_de_destino().map_or(Risco::Nenhum, |d| d.risco);
+    if lista.is_ok() {
+        texto += aviso_de_risco(risco);
+    }
     if lista.is_ok() && estado.disco_de_destino().is_some_and(|d| d.removivel) {
         texto += TIRAR_COM_SEGURANCA;
     }
     janela.set_titulo(titulo.into());
     janela.set_detalhe(texto.into());
-    janela.set_sucesso(lista.is_ok());
+    janela.set_sucesso(lista.is_ok() && risco == Risco::Nenhum);
     atualizar(&janela.get_falhas(), vec![]);
     janela.set_mais_falhas(Default::default());
     janela.set_botao_abrir("Abrir lista".into());
@@ -1026,5 +1075,71 @@ mod testes {
         assert!(estado.quer_so_a_lista());
         estado.sem_lista = true;
         assert!(!estado.quer_so_a_lista());
+    }
+
+    /// Uma pasta de 100 bytes marcada, já medida, e um disco de destino escolhido
+    fn escolha(risco: Risco) -> Estado {
+        let mut estado = Estado::default();
+        estado.acrescentar("Documentos".into(), r"Q:\Documentos".into(), 1, Grupo::Padrao, true);
+        estado.pastas[0].medida.bytes = 100;
+        estado.pastas[0].pronta = true;
+        estado.discos = Some(vec![Disco {
+            letra: 'D', nome: "Dados".into(), livre: 1000, total: 2000, removivel: false, fat32: false, risco,
+        }]);
+        estado.destino = Some('D');
+        estado
+    }
+
+    #[test]
+    fn avisa_ao_lado_do_botao_se_o_backup_some_ao_formatar() {
+        let aviso = |risco| aviso_da_escolha(&escolha(risco));
+        let normal = aviso(Risco::Nenhum);
+        assert_eq!((normal.texto.as_str(), normal.alerta, normal.pode_comecar), ("Cabe em D:, com 900 bytes de sobra", false, true));
+        // Dá para continuar, porque pode ser de propósito, mas em destaque
+        for (risco, texto) in [
+            (Risco::DiscoDoWindows, "Disco do Windows: o backup some se você formatar"),
+            (Risco::MesmoDisco, "Mesmo disco do Windows: pode sumir se você formatar"),
+        ] {
+            assert_eq!(aviso(risco), AvisoDaEscolha { texto: texto.into(), alerta: true, pode_comecar: true });
+        }
+    }
+
+    #[test]
+    fn o_aviso_de_risco_nao_esconde_que_o_backup_nao_cabe() {
+        let mut estado = escolha(Risco::DiscoDoWindows);
+        estado.pastas[0].medida.bytes = 1500;
+        let aviso = aviso_da_escolha(&estado);
+        assert!(aviso.texto.starts_with("Não cabe em D:") && !aviso.pode_comecar, "{aviso:?}");
+    }
+
+    #[test]
+    fn so_a_lista_nao_vai_para_o_disco_do_windows() {
+        let aviso = |risco| {
+            let mut estado = escolha(risco);
+            estado.pastas[0].marcada = false;
+            let aviso = aviso_da_escolha(&estado);
+            assert!(aviso.alerta);
+            (aviso.texto, aviso.pode_comecar)
+        };
+        // O Windows só deixa criar pastas direto em C:\, e a lista é um arquivo solto
+        assert_eq!(aviso(Risco::DiscoDoWindows), ("O Windows não deixa salvar a lista aqui".into(), false));
+        assert_eq!(aviso(Risco::MesmoDisco), ("Mesmo disco do Windows: pode sumir se você formatar".into(), true));
+        assert_eq!(aviso(Risco::Nenhum), ("Nenhuma pasta será copiada".into(), true));
+    }
+
+    #[test]
+    fn sem_disco_seguro_pede_um_e_nao_deixa_comecar() {
+        let mut estado = escolha(Risco::DiscoDoWindows);
+        estado.destino = discos::sugerir(estado.discos.as_ref().unwrap());
+        let aviso = aviso_da_escolha(&estado);
+        assert_eq!((aviso.texto.as_str(), aviso.pode_comecar), ("Conecte um HD externo ou pendrive", false));
+    }
+
+    #[test]
+    fn a_tela_final_lembra_do_risco() {
+        assert_eq!(aviso_de_risco(Risco::Nenhum), "");
+        for risco in [Risco::DiscoDoWindows, Risco::MesmoDisco] {
+            assert!(aviso_de_risco(risco).contains("outro disco antes de formatar"), "{risco:?}");
+        }
     }
 }

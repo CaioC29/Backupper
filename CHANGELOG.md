@@ -6,6 +6,12 @@ Como usar: antes de lançar uma versão, crie uma seção no topo com o título
 texto da seção para a página da Release. Escreva para quem usa o programa.
 -->
 
+## 1.0.0-beta.6
+
+### Melhorias
+
+- **Aviso de disco errado:** o programa não escolhe mais sozinho o disco do Windows, porque o backup sumiria ao formatar. Ele também percebe quando outra letra, como `D:`, é só uma divisão do mesmo disco. Você ainda pode escolher um desses, mas o aviso aparece ao lado do botão e na tela final. A exceção é a lista de programas sozinha: o Windows não deixa salvá-la direto no `C:`, então o botão fica desligado.
+
 ## 1.0.0-beta.5
 
 ### Melhorias

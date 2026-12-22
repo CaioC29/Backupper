@@ -1,15 +1,37 @@
 //! Os discos onde o backup pode ser guardado.
 
-use std::{env, ptr};
+use std::{
+    env,
+    fs::OpenOptions,
+    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+    ptr, slice,
+};
 
 use windows_sys::Win32::{
     Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW},
-    System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetErrorMode},
+    System::{
+        Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetErrorMode},
+        IO::DeviceIoControl,
+        Ioctl::{DISK_EXTENT, VOLUME_DISK_EXTENTS},
+    },
 };
 
 // Respostas de GetDriveTypeW
 const REMOVIVEL: u32 = 2;
 const FIXO: u32 = 3;
+
+/// A pergunta "em quais discos físicos esta letra está?". A windows-sys não traz este código
+const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x56_0000;
+
+/// O que acontece com um backup guardado no disco quando o PC for formatado
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Risco {
+    Nenhum,
+    /// É uma divisão do mesmo disco físico do Windows: some se o disco inteiro for apagado
+    MesmoDisco,
+    /// É o disco onde o Windows está instalado: some com certeza
+    DiscoDoWindows,
+}
 
 pub struct Disco {
     pub letra: char,
@@ -19,8 +41,7 @@ pub struct Disco {
     pub removivel: bool,
     /// Formato antigo, comum em pendrives, que não aceita arquivos de mais de 4 GB
     pub fat32: bool,
-    /// É o disco onde o Windows está instalado
-    pub do_sistema: bool,
+    pub risco: Risco,
 }
 
 /// As letras em uso, uma por bit. É uma consulta instantânea, que serve para perceber
@@ -66,17 +87,101 @@ fn ler(letra: char) -> Option<Disco> {
         nome = if tipo == REMOVIVEL { "Pendrive" } else { "Disco local" }.into();
     }
 
-    let sistema = env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
     Some(Disco {
         letra, nome, livre, total,
         removivel: tipo == REMOVIVEL,
         fat32: texto(&formato).starts_with("FAT"),
-        do_sistema: sistema.starts_with(letra),
+        risco: risco(letra, letra_do_windows(), discos_fisicos),
     })
 }
 
-/// O disco mais indicado: um pendrive, depois o que tiver mais espaço. O do Windows
-/// só é sugerido se não houver outro, porque é ele que será formatado.
+fn letra_do_windows() -> char {
+    env::var("SystemDrive").ok().and_then(|disco| disco.chars().next()).unwrap_or('C')
+}
+
+/// `fisicos` diz em quais discos físicos uma letra está. Vazio, se não der para saber.
+fn risco(letra: char, do_windows: char, fisicos: impl Fn(char) -> Vec<u32>) -> Risco {
+    if letra == do_windows {
+        return Risco::DiscoDoWindows;
+    }
+    let os_do_windows = fisicos(do_windows);
+    if fisicos(letra).iter().any(|disco| os_do_windows.contains(disco)) { Risco::MesmoDisco } else { Risco::Nenhum }
+}
+
+/// O número de cada disco físico em que a letra está: quase sempre um só.
+/// Vazio, se o Windows não disser. Só faz uma pergunta: não lê nem grava nada no disco.
+fn discos_fisicos(letra: char) -> Vec<u32> {
+    // Com acesso 0, dá para perguntar sem ser administrador
+    let Ok(volume) = OpenOptions::new().access_mode(0).open(format!(r"\\.\{letra}:")) else { return vec![] };
+    let mut resposta = [0u64; 64]; // cabem 21 pedaços; u64, para a memória ficar alinhada
+    let mut bytes = 0;
+    unsafe {
+        let ok = DeviceIoControl(
+            volume.as_raw_handle(), IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, ptr::null(), 0,
+            resposta.as_mut_ptr() as _, size_of_val(&resposta) as u32, &mut bytes, ptr::null_mut(),
+        );
+        if ok == 0 {
+            return vec![];
+        }
+        let volume = resposta.as_ptr() as *const VOLUME_DISK_EXTENTS;
+        let pedacos = &raw const (*volume).Extents as *const DISK_EXTENT;
+        let pedacos = slice::from_raw_parts(pedacos, (*volume).NumberOfDiskExtents as usize);
+        pedacos.iter().map(|pedaco| pedaco.DiskNumber).collect()
+    }
+}
+
+/// O disco mais indicado: um pendrive, depois o que tiver mais espaço. O do Windows nunca é
+/// sugerido, porque é ele que será formatado: só vai para lá quem escolher.
 pub fn sugerir(discos: &[Disco]) -> Option<char> {
-    discos.iter().max_by_key(|d| (!d.do_sistema, d.removivel, d.livre)).map(|d| d.letra)
+    discos.iter().filter(|d| d.risco == Risco::Nenhum).max_by_key(|d| (d.removivel, d.livre)).map(|d| d.letra)
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    fn disco(letra: char, risco: Risco, removivel: bool, livre: u64) -> Disco {
+        Disco { letra, nome: "Disco".into(), livre, total: 1000, removivel, fat32: false, risco }
+    }
+
+    #[test]
+    fn nunca_sugere_um_disco_que_some_ao_formatar() {
+        let windows = || disco('C', Risco::DiscoDoWindows, false, 900);
+        let divisao = || disco('D', Risco::MesmoDisco, false, 800);
+        assert_eq!(sugerir(&[windows()]), None);
+        assert_eq!(sugerir(&[windows(), divisao()]), None);
+        assert_eq!(sugerir(&[windows(), divisao(), disco('E', Risco::Nenhum, false, 10)]), Some('E'));
+    }
+
+    #[test]
+    fn prefere_o_pendrive_e_depois_o_que_tem_mais_espaco() {
+        let (menor, maior) = (disco('D', Risco::Nenhum, false, 100), disco('E', Risco::Nenhum, false, 500));
+        let pendrive = disco('F', Risco::Nenhum, true, 10);
+        assert_eq!(sugerir(&[maior, menor]), Some('E'));
+        let maior = disco('E', Risco::Nenhum, false, 500);
+        assert_eq!(sugerir(&[pendrive, maior]), Some('F'));
+    }
+
+    #[test]
+    fn percebe_uma_divisao_do_disco_do_windows() {
+        // C: e D: no disco 0, E: no 1, F: espalhado pelos dois; de G: não dá para saber
+        let fisicos = |letra| match letra {
+            'C' | 'D' => vec![0],
+            'E' => vec![1],
+            'F' => vec![1, 0],
+            _ => vec![],
+        };
+        let risco = |letra| risco(letra, 'C', fisicos);
+        assert_eq!(risco('C'), Risco::DiscoDoWindows);
+        assert_eq!(risco('D'), Risco::MesmoDisco);
+        assert_eq!(risco('E'), Risco::Nenhum);
+        assert_eq!(risco('F'), Risco::MesmoDisco);
+        assert_eq!(risco('G'), Risco::Nenhum);
+    }
+
+    #[test]
+    fn descobre_o_disco_fisico_do_windows_deste_pc() {
+        assert!(!discos_fisicos(letra_do_windows()).is_empty());
+        assert!(discos_fisicos('?').is_empty());
+    }
 }
