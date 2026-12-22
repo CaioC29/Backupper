@@ -220,6 +220,9 @@ impl Estado {
     fn disco_de_destino(&self) -> Option<&Disco> {
         self.discos.as_ref()?.iter().find(|d| Some(d.letra) == self.destino)
     }
+    fn risco(&self) -> Risco {
+        self.disco_de_destino().map_or(Risco::Nenhum, |d| d.risco)
+    }
     fn copiando(&self) -> bool {
         self.backup.as_ref().is_some_and(|b| b.resultado.is_none())
     }
@@ -739,35 +742,29 @@ fn mostrar_escolha(janela: &Janela, estado: &Estado) {
     janela.set_procurando_discos(estado.discos.is_none());
     janela.set_nome_do_backup(copia::limpar_nome(&estado.nome).into());
     janela.set_data_do_backup(copia::agora().0.into());
-    janela.set_so_a_lista(estado.quer_so_a_lista());
-    janela.set_nome_da_pasta(if estado.quer_so_a_lista() {
+    let so_a_lista = estado.quer_so_a_lista();
+    janela.set_so_a_lista(so_a_lista);
+    janela.set_nome_da_pasta(if so_a_lista {
         copia::nome_do_arquivo(&estado.nome).into()
     } else {
         copia::nome_da_pasta(&estado.nome).into()
     });
 
-    let marcadas: Vec<&Pasta> = estado.a_copiar().into_iter().map(|(_, p)| p).collect();
-    let total: u64 = marcadas.iter().map(|p| p.medida.bytes).sum();
-    let so_a_lista = estado.quer_so_a_lista();
     janela.set_com_lista(!estado.sem_lista);
     janela.set_botao_comecar(if so_a_lista { "Salvar lista" } else { "Fazer backup" }.into());
 
     let aviso = aviso_da_escolha(estado);
-    janela.set_resumo(if so_a_lista {
-        "Só a lista de programas".into()
-    } else if marcadas.is_empty() {
-        "Nenhuma pasta marcada".into()
-    } else {
-        format!("{}, {}", quantos(marcadas.len() as u64, "pasta", "pastas"), tamanho(total)).into()
-    });
+    janela.set_resumo(aviso.resumo.into());
     janela.set_aviso(aviso.texto.into());
     janela.set_aviso_alerta(aviso.alerta);
     janela.set_pode_comecar(aviso.pode_comecar);
 }
 
-/// A frase ao lado do botão de começar, e se ele pode ser clicado
-#[derive(Debug, PartialEq)]
+/// O que aparece ao lado do botão de começar, e se ele pode ser clicado
+#[derive(Debug)]
 struct AvisoDaEscolha {
+    /// O que será salvo
+    resumo: String,
     texto: String,
     alerta: bool,
     pode_comecar: bool,
@@ -822,7 +819,14 @@ fn aviso_da_escolha(estado: &Estado) -> AvisoDaEscolha {
             }
         }
     };
-    AvisoDaEscolha { texto, alerta, pode_comecar }
+    let resumo = if so_a_lista {
+        "Só a lista de programas".into()
+    } else if marcadas.is_empty() {
+        "Nenhuma pasta marcada".into()
+    } else {
+        format!("{}, {}", quantos(marcadas.len() as u64, "pasta", "pastas"), tamanho(total))
+    };
+    AvisoDaEscolha { resumo, texto, alerta, pode_comecar }
 }
 
 fn mostrar_andamento(janela: &Janela, estado: &Estado, backup: &Backup) {
@@ -922,7 +926,7 @@ fn mostrar_resultado(janela: &Janela, estado: &Estado, r: &Resultado) {
         ),
         Fim::Interrompido(motivo) => (motivo.clone(), format!("O backup ficou incompleto: só {copiados} foram salvos.")),
     };
-    let risco = estado.disco_de_destino().map_or(Risco::Nenhum, |d| d.risco);
+    let risco = estado.risco();
     if matches!(r.fim, Fim::Conferido | Fim::SemConferir) {
         texto += aviso_de_risco(risco);
     }
@@ -989,7 +993,7 @@ fn mostrar_lista_salva(janela: &Janela, estado: &Estado, lista: &Result<(PathBuf
         ),
         Err(motivo) => ("Não deu para salvar a lista", format!("O motivo: {motivo}."), String::new()),
     };
-    let risco = estado.disco_de_destino().map_or(Risco::Nenhum, |d| d.risco);
+    let risco = estado.risco();
     if lista.is_ok() {
         texto += aviso_de_risco(risco);
     }
@@ -1100,7 +1104,8 @@ mod testes {
             (Risco::DiscoDoWindows, "Disco do Windows: o backup some se você formatar"),
             (Risco::MesmoDisco, "Mesmo disco do Windows: pode sumir se você formatar"),
         ] {
-            assert_eq!(aviso(risco), AvisoDaEscolha { texto: texto.into(), alerta: true, pode_comecar: true });
+            let aviso = aviso(risco);
+            assert_eq!((aviso.texto.as_str(), aviso.alerta, aviso.pode_comecar), (texto, true, true));
         }
     }
 
