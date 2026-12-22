@@ -16,6 +16,13 @@ texto da seção para a página da Release. Escreva para quem usa o programa.
 - **O relatório diz o que ficou de fora:** agora ele traz os nomes dos arquivos que estão só no OneDrive e dos atalhos que levam a outras pastas, com o lugar para onde cada um leva. A tela final também avisa quando houver um atalho desses.
 - **Lembrete de remover com segurança:** aparece também para HD externo e quando a conferência é pulada.
 
+### Correções
+
+- Arquivos e pastas com ponto ou espaço no fim do nome, como `nota.`, agora são copiados. Antes, apareciam como falha.
+- Se outro programa, como o antivírus, estiver usando a pasta do backup bem no final, o Backupper espera alguns segundos para tirar o "(incompleto)" do nome. Se não der, a tela explica que a cópia terminou.
+- Cancelar no meio de um arquivo "somente leitura" não deixa mais um pedaço dele em pendrives FAT32.
+- Um cartão de memória colocado com o programa aberto agora aparece na lista, mesmo em leitores que já têm uma letra no Windows.
+
 ## 1.0.0-beta.5
 
 ### Melhorias

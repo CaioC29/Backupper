@@ -13,6 +13,8 @@ use std::{
     os::windows::fs::{FileTimesExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering::Relaxed},
+    thread,
+    time::{Duration, Instant},
 };
 
 use windows_sys::Win32::{
@@ -21,7 +23,7 @@ use windows_sys::Win32::{
 };
 
 use crate::{
-    pastas::{Item, percorrer},
+    pastas::{Item, exato, percorrer},
     programas,
 };
 
@@ -32,6 +34,9 @@ pub const LIMITE_FAT32: u64 = u32::MAX as u64;
 const MAIOR_NOME: usize = 50;
 
 const INCOMPLETO: &str = " (incompleto)";
+
+/// Quanto esperar por outro programa que esteja usando a pasta, para mudar o nome dela
+const ESPERA_PELA_PASTA: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct Origem {
@@ -115,6 +120,18 @@ pub struct Resultado {
     pub lista: Lista,
     pub falhas: Vec<Falha>,
     pub fim: Fim,
+}
+
+impl Resultado {
+    /// Se a cópia chegou ao fim. Só então a pasta perde o "(incompleto)" do nome.
+    pub fn terminou(&self) -> bool {
+        matches!(self.fim, Fim::Conferido | Fim::SemConferir)
+    }
+
+    /// Se a cópia chegou ao fim, mas o Windows não deixou mudar o nome da pasta
+    pub fn nome_preso(&self) -> bool {
+        self.terminou() && self.destino.as_ref().is_some_and(|d| d.to_string_lossy().ends_with(INCOMPLETO))
+    }
 }
 
 /// Um arquivo já copiado, à espera da conferência
@@ -294,7 +311,7 @@ fn copiar_tudo(
                 Item::Pasta(caminho) => {
                     // Cria também as pastas vazias
                     let alvo = alvo_da_pasta.join(caminho.strip_prefix(&origem.caminho).unwrap());
-                    return match fs::create_dir_all(&alvo) {
+                    return match fs::create_dir_all(exato(&alvo)) {
                         Ok(()) => true,
                         Err(erro) => falha_ao_gravar(caminho, &erro, base, resultado, avisar),
                     };
@@ -396,17 +413,18 @@ fn copiar_arquivo(
     parar: &AtomicBool,
     mut andou: impl FnMut(u64),
 ) -> Result<u32, Erro> {
-    const SO_LEITURA_OCULTO_SISTEMA: u32 = 0x1 | 0x2 | 0x4;
+    const OCULTO_OU_DE_SISTEMA: u32 = 0x2 | 0x4;
 
+    let destino = &exato(destino);
     let mut entrada = OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_SEQUENTIAL_SCAN)
-        .open(origem)
+        .open(exato(origem))
         .map_err(Erro::Ler)?;
     let mut saida = OpenOptions::new()
         .write(true)
         .create_new(true) // nunca grava por cima de um arquivo que já existe
-        .attributes(dados.file_attributes() & SO_LEITURA_OCULTO_SISTEMA)
+        .attributes(dados.file_attributes() & OCULTO_OU_DE_SISTEMA)
         .open(destino)
         .map_err(Erro::Gravar)?;
 
@@ -435,6 +453,13 @@ fn copiar_arquivo(
             datas = datas.set_created(data);
         }
         let _ = saida.set_times(datas); // sem a data, o conteúdo continua certo
+        // Só no fim: num pendrive em FAT32, não daria para apagar um pedaço "somente leitura"
+        if dados.permissions().readonly()
+            && let Ok(mut permissoes) = saida.metadata().map(|m| m.permissions())
+        {
+            permissoes.set_readonly(true);
+            let _ = saida.set_permissions(permissoes);
+        }
     }
     drop(saida);
     if copia.is_err() {
@@ -516,6 +541,7 @@ fn digital_gravada(
 ) -> Result<u32, Erro> {
     // Pagina é só um bloco de bytes: dá para ver todas como uma fatia única
     let bloco = unsafe { std::slice::from_raw_parts_mut(memoria.as_mut_ptr() as *mut u8, memoria.len() * 4096) };
+    let caminho = &exato(caminho);
     let mut arquivo = OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN)
@@ -542,13 +568,22 @@ fn digital_gravada(
 /// Grava o relatório e, se a cópia chegou ao fim, tira o "(incompleto)" do nome.
 fn finalizar(destino: &Path, origens: &[Origem], resultado: &mut Resultado) {
     let _ = fs::write(destino.join("Relatório do backup.txt"), relatorio(origens, resultado));
-    if matches!(resultado.fim, Fim::Conferido | Fim::SemConferir) {
+    if resultado.terminou() {
         let nome = destino.file_name().unwrap().to_string_lossy();
         let pronto = destino.with_file_name(nome.trim_end_matches(INCOMPLETO));
-        // Se a pasta estiver aberta em outro programa, pode não dar: fica o nome antigo
-        if fs::rename(destino, &pronto).is_ok() {
-            resultado.destino = Some(pronto);
+        // O antivírus ou outro programa pode estar usando a pasta: espera um pouco por ele
+        let inicio = Instant::now();
+        while fs::rename(destino, &pronto).is_err() {
+            if !destino.exists() {
+                resultado.fim = Fim::Desconectado(Etapa::Conferindo);
+                return;
+            }
+            if inicio.elapsed() > ESPERA_PELA_PASTA {
+                return; // fica o nome antigo, e a tela explica
+            }
+            thread::sleep(Duration::from_millis(200));
         }
+        resultado.destino = Some(pronto);
     }
 }
 
@@ -582,7 +617,7 @@ fn relatorio(origens: &[Origem], resultado: &Resultado) -> String {
     if !resultado.atalhos.is_empty() {
         let _ = writeln!(t, "\nAtalhos para outras pastas (não foram copiados): {}", resultado.atalhos.len());
         for atalho in &resultado.atalhos {
-            let leva = fs::read_link(atalho).map(|alvo| format!(", que leva a {}", alvo.display())).unwrap_or_default();
+            let leva = fs::read_link(exato(atalho)).map(|alvo| format!(", que leva a {}", alvo.display())).unwrap_or_default();
             let _ = writeln!(t, "  {}{leva}", atalho.display());
         }
     }
@@ -614,7 +649,7 @@ fn motivo(erro: &io::Error) -> String {
 #[cfg(test)]
 mod testes {
     use super::*;
-    use std::{process::Command, time::{Duration, SystemTime}};
+    use std::{process::Command, time::SystemTime};
 
     fn pedido<'a>(origens: &'a [Origem], raiz: &'a Path) -> Pedido<'a> {
         Pedido { origens, raiz, nome: "", lista: true, fat32: false }
@@ -690,9 +725,66 @@ mod testes {
     }
 
     #[test]
+    fn nomes_que_terminam_em_ponto_sao_copiados() {
+        let t = Temp::nova("ponto");
+        // Com `\\?\`, o Windows aceita o nome como ele é. Sem isso, "nota." vira "nota"
+        let exata = PathBuf::from(format!(r"\\?\{}", t.origem().display()));
+        fs::create_dir(exata.join("pasta.")).unwrap();
+        for nome in ["nota", "nota.", r"pasta.\dentro.txt"] {
+            fs::write(exata.join(nome), format!("sou {nome}")).unwrap();
+        }
+        let r = t.rodar(&AtomicBool::new(false), |_| {});
+        assert_eq!((r.arquivos, r.falhas.len()), (3, 0), "{:?}", r.falhas);
+        let copia = PathBuf::from(format!(r"\\?\{}\Documentos", r.destino.unwrap().display()));
+        for nome in ["nota", "nota.", r"pasta.\dentro.txt"] {
+            assert_eq!(fs::read_to_string(copia.join(nome)).unwrap(), format!("sou {nome}"));
+        }
+    }
+
+    /// Abre a lista de programas dentro da pasta do backup, como faria outro programa. Assim,
+    /// o Windows não deixa mudar o nome da pasta.
+    fn prender(destino: &Path) -> File {
+        let pasta = fs::read_dir(destino).unwrap().next().unwrap().unwrap().path();
+        File::open(pasta.join("Programas instalados.html")).unwrap()
+    }
+
+    #[test]
+    fn espera_a_pasta_ficar_livre_para_tirar_o_incompleto() {
+        let t = Temp::nova("solta");
+        fs::write(t.origem().join("a.txt"), "a").unwrap();
+        let mut preso = false;
+        let r = t.rodar(&AtomicBool::new(false), |_| {
+            if !std::mem::replace(&mut preso, true) {
+                let arquivo = prender(&t.0.join("destino"));
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_secs(1));
+                    drop(arquivo);
+                });
+            }
+        });
+        assert!(!r.nome_preso());
+        assert!(!r.destino.unwrap().to_string_lossy().contains(INCOMPLETO));
+    }
+
+    #[test]
+    fn se_a_pasta_nao_ficar_livre_o_backup_continua_valendo() {
+        let t = Temp::nova("presa");
+        fs::write(t.origem().join("a.txt"), "a").unwrap();
+        let mut arquivo = None;
+        let r = t.rodar(&AtomicBool::new(false), |_| {
+            arquivo.get_or_insert_with(|| prender(&t.0.join("destino")));
+        });
+        assert_eq!((&r.fim, r.falhas.len(), r.nome_preso()), (&Fim::Conferido, 0, true));
+        assert!(r.destino.unwrap().is_dir());
+    }
+
+    #[test]
     fn cancelar_deixa_a_pasta_marcada_como_incompleta() {
         let t = Temp::nova("cancelar");
-        fs::write(t.origem().join("a.bin"), vec![7; 3 << 20]).unwrap();
+        // Somente leitura, porque em FAT32 o Windows não apaga um arquivo assim
+        let mut a = OpenOptions::new().write(true).create_new(true).attributes(0x1).open(t.origem().join("a.bin")).unwrap();
+        a.write_all(&vec![7; 3 << 20]).unwrap();
+        drop(a);
         let parar = AtomicBool::new(false);
         let r = t.rodar(&parar, |a| if a.bytes_da_pasta > 0 { parar.store(true, Relaxed) });
         assert_eq!((r.fim, r.arquivos), (Fim::Cancelado, 0));

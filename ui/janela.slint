@@ -1151,7 +1151,7 @@ export component Janela inherits Window {
                     Text {
                         text: !root.confirmando ? root.aviso
                             : root.fase == Fase.copiando ? "O que já foi copiado fica salvo, mas incompleto"
-                            : "O backup está copiado, mas sem a garantia de estar igual";
+                            : "Copiado, mas sem a garantia de estar igual";
                         font-size: 12px;
                         color: root.aviso-alerta ? Cores.alerta : Cores.apagado;
                         overflow: elide;

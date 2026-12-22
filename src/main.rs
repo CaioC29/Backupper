@@ -338,18 +338,27 @@ fn main() -> Result<(), slint::PlatformError> {
         CloseRequestResponse::HideWindow
     });
 
-    // Percebe quando um HD externo ou pendrive é ligado ou retirado
     let vigia = Timer::default();
-    let (fraca, e) = (janela.as_weak(), comum.clone());
+    let fraca = janela.as_weak();
     vigia.start(TimerMode::Repeated, Duration::from_secs(2), move || {
         if let Some(janela) = fraca.upgrade() {
             barra::limpar_se_viu(janela.window());
         }
-        let mut estado = e.lock().unwrap();
-        if estado.backup.is_none() && estado.discos.is_some() && estado.letras != discos::letras() {
-            estado.letras = discos::letras();
-            let (fraca, e) = (fraca.clone(), e.clone());
-            thread::spawn(move || ler_discos(&fraca, &e));
+    });
+
+    // Percebe quando um HD externo, pendrive ou cartão é ligado ou retirado. Fica em outra
+    // thread porque um disco com defeito pode demorar para responder
+    let (fraca, e) = (janela.as_weak(), comum.clone());
+    thread::spawn(move || {
+        loop {
+            thread::sleep(Duration::from_secs(2));
+            let antes = {
+                let estado = e.lock().unwrap();
+                (estado.backup.is_none() && estado.discos.is_some()).then_some(estado.letras)
+            };
+            if antes.is_some_and(|antes| antes != discos::letras()) {
+                ler_discos(&fraca, &e);
+            }
         }
     });
 
@@ -945,9 +954,11 @@ fn texto_do_fim(estado: &Estado, r: &Resultado) -> (String, String) {
         ),
         Fim::Interrompido(motivo) => (motivo.clone(), format!("O backup ficou incompleto: só {copiados} foram salvos.")),
     };
-    let terminou = matches!(r.fim, Fim::Conferido | Fim::SemConferir);
-    if terminou {
+    if r.terminou() {
         texto += aviso_de_risco(estado.risco());
+    }
+    if r.nome_preso() {
+        texto += " A cópia terminou, mas a pasta ficou com “(incompleto)” no nome, porque estava aberta em outro programa. Você pode tirar essa palavra depois.";
     }
     if !r.atalhos.is_empty() {
         let n = r.atalhos.len() as u64;
@@ -959,14 +970,14 @@ fn texto_do_fim(estado: &Estado, r: &Resultado) -> (String, String) {
             quantos(r.na_nuvem.len() as u64, "arquivo está", "arquivos estão")
         );
     }
-    if terminou {
+    if r.terminou() {
         texto += match r.lista {
             Lista::NaoPedida => "",
             Lista::Gravada => " A lista dos programas instalados também está na pasta.",
             Lista::Falhou => " Não deu para fazer a lista dos programas instalados.",
         };
     }
-    if terminou && estado.disco_de_destino().is_some_and(|d| d.removivel) {
+    if r.terminou() && estado.disco_de_destino().is_some_and(|d| d.removivel) {
         texto += TIRAR_COM_SEGURANCA;
     }
     (titulo, texto)
@@ -1203,10 +1214,14 @@ mod testes {
 
     /// A tela final de um backup que copiou 2 arquivos para um disco que sai do PC
     fn texto_final(fim: Fim, atalhos: usize) -> String {
+        texto_final_em("Backup PC", fim, atalhos)
+    }
+
+    fn texto_final_em(pasta: &str, fim: Fim, atalhos: usize) -> String {
         let mut estado = escolha(Risco::Nenhum);
         estado.discos.as_mut().unwrap()[0].removivel = true;
         texto_do_fim(&estado, &Resultado {
-            destino: None, arquivos: 2, bytes: 10, na_nuvem: vec![], atalhos: vec!["Jogos".into(); atalhos],
+            destino: Some(pasta.into()), arquivos: 2, bytes: 10, na_nuvem: vec![], atalhos: vec!["Jogos".into(); atalhos],
             lista: Lista::NaoPedida, falhas: vec![], fim,
         }).1
     }
@@ -1217,6 +1232,14 @@ mod testes {
             assert!(texto_final(fim, 0).contains("Antes de desconectar o disco"));
         }
         assert!(!texto_final(Fim::Desconectado(Etapa::Copiando), 0).contains("Antes de desconectar o disco"));
+    }
+
+    #[test]
+    fn explica_quando_o_nome_da_pasta_ficou_preso() {
+        const EXPLICA: &str = "A cópia terminou, mas a pasta ficou com “(incompleto)” no nome";
+        assert!(texto_final_em("Backup PC (incompleto)", Fim::Conferido, 0).contains(EXPLICA));
+        assert!(!texto_final(Fim::Conferido, 0).contains(EXPLICA));
+        assert!(!texto_final_em("Backup PC (incompleto)", Fim::Cancelado, 0).contains(EXPLICA));
     }
 
     #[test]

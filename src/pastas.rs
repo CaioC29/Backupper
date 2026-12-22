@@ -8,7 +8,7 @@ use std::{
         ffi::{OsStrExt, OsStringExt},
         fs::MetadataExt,
     },
-    path::{Component, Path, PathBuf},
+    path::{Component, Path, PathBuf, Prefix},
     ptr,
 };
 
@@ -72,6 +72,18 @@ fn caminho(id: &GUID) -> Option<PathBuf> {
     }
 }
 
+/// O caminho escrito de um jeito que faz o Windows aceitar cada nome como ele é. Sem isso,
+/// ele ignora um ponto ou espaço no fim: ao pedir "nota.", viria "nota", que é outro arquivo.
+pub fn exato(caminho: &Path) -> PathBuf {
+    let no_disco = matches!(caminho.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)));
+    if !no_disco {
+        return caminho.into(); // pasta da rede: fica como está
+    }
+    let mut exato = OsString::from(r"\\?\");
+    exato.push(caminho.components().collect::<PathBuf>());
+    exato.into()
+}
+
 /// O que `percorrer` encontra pelo caminho.
 pub enum Item {
     Pasta(PathBuf),
@@ -90,7 +102,7 @@ pub enum Item {
 pub fn percorrer(raiz: &Path, menos: Option<&Path>, mut ver: impl FnMut(Item) -> bool) {
     let mut pendentes = vec![raiz.to_path_buf()];
     while let Some(pasta) = pendentes.pop() {
-        let itens = match fs::read_dir(&pasta) {
+        let itens = match fs::read_dir(exato(&pasta)) {
             Ok(itens) => itens,
             Err(erro) => {
                 if !ver(Item::Falha(pasta, erro)) {
@@ -104,7 +116,7 @@ pub fn percorrer(raiz: &Path, menos: Option<&Path>, mut ver: impl FnMut(Item) ->
         }
         for item in itens {
             // No Windows, os dados já vêm na listagem: não é preciso abrir cada arquivo
-            let achado = match item.and_then(|i| Ok((i.path(), i.metadata()?))) {
+            let achado = match item.and_then(|i| Ok((pasta.join(i.file_name()), i.metadata()?))) {
                 Err(erro) => Item::Falha(pasta.clone(), erro),
                 // Em Documentos, por exemplo, o Windows põe atalhos ocultos para Músicas e Imagens
                 Ok((_, dados)) if dados.is_symlink() && do_windows(&dados) => continue,

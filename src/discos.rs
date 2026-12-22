@@ -13,8 +13,8 @@ use windows_sys::Win32::{
         Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetErrorMode},
         IO::DeviceIoControl,
         Ioctl::{
-            DISK_EXTENT, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR,
-            STORAGE_PROPERTY_QUERY, StorageDeviceProperty, VOLUME_DISK_EXTENTS,
+            DISK_EXTENT, IOCTL_STORAGE_CHECK_VERIFY2, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery,
+            STORAGE_DEVICE_DESCRIPTOR, STORAGE_PROPERTY_QUERY, StorageDeviceProperty, VOLUME_DISK_EXTENTS,
         },
     },
 };
@@ -48,16 +48,31 @@ pub struct Disco {
     pub risco: Risco,
 }
 
-/// As letras em uso, uma por bit. É uma consulta instantânea, que serve para perceber
-/// quando um disco é ligado ou retirado.
+/// As letras em uso, uma por bit. É uma consulta rápida, que serve para perceber quando um
+/// disco é ligado ou retirado.
 pub fn letras() -> u32 {
-    unsafe { GetLogicalDrives() }
+    com_algo_dentro(unsafe { GetLogicalDrives() }, |letra| {
+        tipo(letra) == REMOVIVEL && perguntar(letra, IOCTL_STORAGE_CHECK_VERIFY2, &()).is_none()
+    })
+}
+
+/// Tira as letras dos leitores de cartão vazios, que existem mesmo sem cartão. A: e B: ficam
+/// como estão: perguntar a um disquete liga o motor dele.
+fn com_algo_dentro(letras: u32, vazio: impl Fn(char) -> bool) -> u32 {
+    ('C'..='Z').zip(2..).fold(letras, |letras, (letra, i)| {
+        if letras & (1 << i) != 0 && vazio(letra) { letras & !(1 << i) } else { letras }
+    })
+}
+
+fn tipo(letra: char) -> u32 {
+    let raiz: Vec<u16> = format!("{letra}:\\\0").encode_utf16().collect();
+    unsafe { GetDriveTypeW(raiz.as_ptr()) }
 }
 
 pub fn listar() -> Vec<Disco> {
     // Sem isto, um leitor de cartão vazio faria o Windows abrir uma janela de erro
     unsafe { SetErrorMode(SEM_FAILCRITICALERRORS) };
-    let letras = letras();
+    let letras = unsafe { GetLogicalDrives() };
     ('A'..='Z')
         .enumerate()
         .filter(|(i, _)| letras & (1 << i) != 0)
@@ -67,7 +82,7 @@ pub fn listar() -> Vec<Disco> {
 
 fn ler(letra: char) -> Option<Disco> {
     let raiz: Vec<u16> = format!("{letra}:\\\0").encode_utf16().collect();
-    let tipo = unsafe { GetDriveTypeW(raiz.as_ptr()) };
+    let tipo = tipo(letra);
     if tipo != REMOVIVEL && tipo != FIXO {
         return None;
     }
@@ -157,6 +172,15 @@ pub fn sugerir(discos: &[Disco]) -> Option<char> {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn leitor_de_cartao_vazio_nao_conta_como_disco() {
+        let (a, c, e) = (1 << 0, 1 << 2, 1 << 4);
+        assert_eq!(com_algo_dentro(a | c | e, |letra| letra == 'E'), a | c);
+        assert_eq!(com_algo_dentro(a | c | e, |_| false), a | c | e);
+        // Um disquete faria barulho a cada pergunta: A: e B: ficam em paz
+        assert_eq!(com_algo_dentro(a | c, |letra| letra == 'A'), a | c);
+    }
 
     fn disco(letra: char, risco: Risco, removivel: bool, livre: u64) -> Disco {
         Disco { letra, nome: "Disco".into(), livre, total: 1000, removivel, fat32: false, risco }
