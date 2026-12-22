@@ -46,6 +46,7 @@ export struct LinhaFalha {
     motivo: string,
 }
 
+// `atencao` é o da caixa amarela, que já vem com ele
 export enum IconeDeRecado { atencao, tirar, lista, atalho, nuvem, pasta }
 
 // Um dos recados da tela final
@@ -292,44 +293,57 @@ component Painel inherits Rectangle {
     }
 }
 
+// Um ícone, um título e um detalhe, que quebram linha se não couberem
+component Recado inherits HorizontalLayout {
+    in property <image> icone;
+    in property <length> tamanho-do-icone: 22px;
+    in property <string> titulo;
+    in property <string> detalhe;
+    in property <bool> alerta;
+    padding: 14px;
+    spacing: 14px;
+    VerticalLayout {
+        alignment: start;
+        Image {
+            width: root.tamanho-do-icone;
+            height: root.tamanho-do-icone;
+            source: root.icone;
+            colorize: root.alerta ? Cores.alerta : Cores.apagado;
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        Text {
+            text: root.titulo;
+            font-size: 17px;
+            font-weight: 600;
+            color: root.alerta ? Cores.alerta : Cores.texto;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.detalhe;
+            font-size: 15px;
+            color: root.alerta ? Cores.texto : Cores.apagado;
+            wrap: word-wrap;
+        }
+    }
+}
+
 // Para o que a pessoa precisa ver antes de continuar
 component CaixaDeAviso inherits Rectangle {
     in property <string> titulo;
     in property <string> detalhe;
-    accessible-role: text;
-    accessible-label: root.titulo + ". " + root.detalhe;
     background: Cores.aviso-fundo;
     border-radius: 12px;
     border-width: 1px;
     border-color: Cores.aviso-borda;
-    HorizontalLayout {
+    Recado {
         padding: 16px;
-        spacing: 14px;
-        VerticalLayout {
-            alignment: start;
-            Image {
-                width: 24px;
-                height: 24px;
-                source: @image-url("icones/triangulo.svg");
-                colorize: Cores.alerta;
-            }
-        }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            Text {
-                text: root.titulo;
-                font-size: 17px;
-                font-weight: 600;
-                color: Cores.alerta;
-                wrap: word-wrap;
-            }
-            Text {
-                text: root.detalhe;
-                font-size: 15px;
-                color: Cores.texto;
-                wrap: word-wrap;
-            }
-        }
+        icone: @image-url("icones/triangulo.svg");
+        tamanho-do-icone: 24px;
+        titulo: root.titulo;
+        detalhe: root.detalhe;
+        alerta: true;
     }
 }
 
@@ -1043,54 +1057,6 @@ component Andamento inherits VerticalLayout {
     }
 }
 
-component LinhaDeRecado inherits Rectangle {
-    in property <LinhaRecado> recado;
-    in property <bool> divisoria;
-    accessible-role: text;
-    accessible-label: root.recado.titulo + ". " + root.recado.detalhe;
-    if root.divisoria: Rectangle {
-        x: 14px;
-        y: 0;
-        width: parent.width - 28px;
-        height: 1px;
-        background: Cores.linha;
-    }
-    HorizontalLayout {
-        padding: 14px;
-        spacing: 14px;
-        VerticalLayout {
-            alignment: start;
-            Image {
-                width: 22px;
-                height: 22px;
-                source: root.recado.icone == IconeDeRecado.tirar ? @image-url("icones/tirar.svg")
-                    : root.recado.icone == IconeDeRecado.lista ? @image-url("icones/lista.svg")
-                    : root.recado.icone == IconeDeRecado.atalho ? @image-url("icones/abrir.svg")
-                    : root.recado.icone == IconeDeRecado.nuvem ? @image-url("icones/nuvem.svg")
-                    : root.recado.icone == IconeDeRecado.pasta ? @image-url("icones/pasta.svg")
-                    : @image-url("icones/atencao.svg");
-                colorize: Cores.apagado;
-            }
-        }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            Text {
-                text: root.recado.titulo;
-                font-size: 17px;
-                font-weight: 600;
-                color: Cores.texto;
-                wrap: word-wrap;
-            }
-            Text {
-                text: root.recado.detalhe;
-                font-size: 15px;
-                color: Cores.apagado;
-                wrap: word-wrap;
-            }
-        }
-    }
-}
-
 // Tela 3: como terminou
 component Resultado inherits VerticalLayout {
     in property <string> titulo;
@@ -1189,9 +1155,23 @@ component Resultado inherits VerticalLayout {
         spacing: 10px;
         Titulo { text: "Bom saber"; }
         Painel {
-            for recado[i] in root.bom-saber: LinhaDeRecado {
-                recado: recado;
-                divisoria: i > 0;
+            for recado[i] in root.bom-saber: Rectangle {
+                if i > 0: Rectangle {
+                    x: 14px;
+                    y: 0;
+                    width: parent.width - 28px;
+                    height: 1px;
+                    background: Cores.linha;
+                }
+                Recado {
+                    icone: recado.icone == IconeDeRecado.tirar ? @image-url("icones/tirar.svg")
+                        : recado.icone == IconeDeRecado.lista ? @image-url("icones/lista.svg")
+                        : recado.icone == IconeDeRecado.atalho ? @image-url("icones/abrir.svg")
+                        : recado.icone == IconeDeRecado.nuvem ? @image-url("icones/nuvem.svg")
+                        : @image-url("icones/pasta.svg");
+                    titulo: recado.titulo;
+                    detalhe: recado.detalhe;
+                }
             }
         }
     }

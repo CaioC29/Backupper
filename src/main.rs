@@ -762,18 +762,19 @@ fn mostrar_escolha(janela: &Janela, estado: &Estado) {
 fn linhas_dos_discos(estado: &Estado) -> Vec<LinhaDisco> {
     let discos = estado.discos.as_deref().unwrap_or_default();
     let sugerido = discos::sugerir(discos);
+    let total: u64 = estado.a_copiar().iter().map(|(_, p)| p.medida.bytes).sum();
     let linha = |d: &Disco| LinhaDisco {
         nome: format!("{} ({}:)", d.nome, d.letra).into(),
         detalhe: match d.risco {
             Risco::Nenhum => format!("{} livres de {}", tamanho(d.livre), tamanho(d.total)),
             Risco::Desconhecido => format!("{} livres. Pode estar no disco do Windows", tamanho(d.livre)),
             Risco::MesmoDisco => format!("{} livres. É o mesmo disco do Windows", tamanho(d.livre)),
-            Risco::DiscoDoWindows => "É o disco do Windows: o backup some se você formatar".into(),
+            Risco::DiscoDoWindows => "Disco do Windows: o backup some se você formatar".into(),
         }
         .into(),
         alerta: d.risco != Risco::Nenhum,
         escolhido: estado.destino == Some(d.letra),
-        sugerido: sugerido == Some(d.letra),
+        sugerido: sugerido == Some(d.letra) && total <= d.livre,
     };
     discos.iter().map(linha).collect()
 }
@@ -1009,29 +1010,27 @@ fn tela_do_fim(estado: &Estado, r: &Resultado) -> TelaDoFim {
     }
 
     let mut bom_saber = Vec::new();
+    // Sem o disco, não há relatório para ver
+    let com_relatorio = |detalhe: &str, n: usize| match &r.fim {
+        Fim::Desconectado(_) => detalhe.to_string(),
+        _ => format!("{detalhe}. Veja {} no relatório", if n == 1 { "qual" } else { "quais" }),
+    };
     if !r.atalhos.is_empty() {
-        let n = r.atalhos.len() as u64;
-        bom_saber.push(recado(
-            IconeDeRecado::Atalho,
-            quantos(n, "atalho não foi copiado", "atalhos não foram copiados"),
-            if n == 1 {
-                "Ele leva a outra pasta. Veja qual no relatório"
-            } else {
-                "Eles levam a outras pastas. Veja quais no relatório"
-            },
-        ));
+        let n = r.atalhos.len();
+        let detalhe = if n == 1 {
+            "O que há na pasta para onde ele leva pode estar fora do backup"
+        } else {
+            "O que há nas pastas para onde eles levam pode estar fora do backup"
+        };
+        let titulo = quantos(n as u64, "atalho não foi copiado", "atalhos não foram copiados");
+        bom_saber.push(recado(IconeDeRecado::Atalho, titulo, com_relatorio(detalhe, n)));
     }
     if !r.na_nuvem.is_empty() {
-        let n = r.na_nuvem.len() as u64;
-        bom_saber.push(recado(
-            IconeDeRecado::Nuvem,
-            quantos(n, "arquivo está só no OneDrive", "arquivos estão só no OneDrive"),
-            if n == 1 {
-                "Continua na nuvem e não foi copiado. Veja qual no relatório"
-            } else {
-                "Continuam na nuvem e não foram copiados. Veja quais no relatório"
-            },
-        ));
+        let n = r.na_nuvem.len();
+        let detalhe =
+            if n == 1 { "Continua na nuvem e não foi copiado" } else { "Continuam na nuvem e não foram copiados" };
+        let titulo = quantos(n as u64, "arquivo está só no OneDrive", "arquivos estão só no OneDrive");
+        bom_saber.push(recado(IconeDeRecado::Nuvem, titulo, com_relatorio(detalhe, n)));
     }
     if r.nome_preso() {
         bom_saber.push(recado(
@@ -1044,7 +1043,7 @@ fn tela_do_fim(estado: &Estado, r: &Resultado) -> TelaDoFim {
         bom_saber.push(recado(
             IconeDeRecado::Lista,
             "Não deu para fazer a lista de programas",
-            "Os arquivos do backup não foram afetados",
+            "Isso não atrapalhou a cópia dos arquivos",
         ));
     }
     if r.terminou() && estado.disco_de_destino().is_some_and(|d| d.removivel) {
@@ -1310,7 +1309,7 @@ mod testes {
         estado.discos = Some(vec![
             disco('C', false, 900, Risco::DiscoDoWindows),
             disco('D', false, 500, Risco::Nenhum),
-            disco('E', true, 10, Risco::Nenhum),
+            disco('E', true, 200, Risco::Nenhum),
         ]);
         // O usuário trocou a sugestão pelo D:, mas a etiqueta continua no pendrive
         estado.destino = Some('D');
@@ -1376,14 +1375,17 @@ mod testes {
     #[test]
     fn so_o_backup_perfeito_fica_sem_caixa_amarela() {
         assert!(tela(&resultado(Fim::Conferido)).avisos.is_empty());
-        for (fim, titulo) in [
-            (Fim::SemConferir, "A conferência foi pulada"),
-            (Fim::Cancelado, "O backup ficou incompleto"),
-            (Fim::Desconectado(Etapa::Copiando), "O backup ficou incompleto"),
-            (Fim::Desconectado(Etapa::Conferindo), "A conferência não terminou"),
-            (Fim::Interrompido("o disco encheu".into()), "O backup ficou incompleto"),
+        const DE_NOVO: &str = "Conecte o disco e faça o backup de novo.";
+        const FALTAM: &str = "Faltam arquivos. Faça o backup de novo antes de formatar o PC.";
+        for (fim, titulo, detalhe) in [
+            (Fim::SemConferir, "A conferência foi pulada", "Abra alguns arquivos do backup antes de formatar o PC."),
+            (Fim::Cancelado, "O backup ficou incompleto", FALTAM),
+            (Fim::Desconectado(Etapa::Copiando), "O backup ficou incompleto", DE_NOVO),
+            (Fim::Desconectado(Etapa::Conferindo), "A conferência não terminou", DE_NOVO),
+            (Fim::Interrompido("o disco encheu".into()), "O backup ficou incompleto", FALTAM),
         ] {
-            assert_eq!(titulos(&tela(&resultado(fim)).avisos), [titulo]);
+            let avisos = tela(&resultado(fim)).avisos;
+            assert_eq!((avisos.len(), avisos[0].titulo.as_str(), avisos[0].detalhe.as_str()), (1, titulo, detalhe));
         }
     }
 
@@ -1391,13 +1393,15 @@ mod testes {
     fn toda_falha_aparece_nos_avisos_seja_qual_for_o_fim() {
         for fim in [
             Fim::Conferido, Fim::SemConferir, Fim::Cancelado, Fim::Desconectado(Etapa::Copiando),
-            Fim::Interrompido("o disco encheu".into()),
+            Fim::Desconectado(Etapa::Conferindo), Fim::Interrompido("o disco encheu".into()),
         ] {
             let mut r = resultado(fim);
             r.falhas.push(falha());
             assert_eq!(titulos(&tela(&r).avisos).last(), Some(&"1 item falhou"));
             r.falhas.push(falha());
-            assert_eq!(titulos(&tela(&r).avisos).last(), Some(&"2 itens falharam"));
+            let avisos = tela(&r).avisos;
+            assert_eq!(titulos(&avisos).last(), Some(&"2 itens falharam"));
+            assert_eq!(avisos.last().unwrap().detalhe, "Veja quais são antes de formatar o PC.");
         }
     }
 
@@ -1428,11 +1432,20 @@ mod testes {
         const EXPLICA: &str = "A pasta ficou com “(incompleto)” no nome";
         let explica = |pasta: &str, fim| {
             let r = Resultado { destino: Some(pasta.into()), ..resultado(fim) };
-            titulos(&tela(&r).bom_saber).contains(&EXPLICA)
+            let recado = tela(&r).bom_saber.into_iter().find(|r| r.titulo == EXPLICA);
+            recado.is_some_and(|r| r.detalhe.starts_with("A cópia terminou, mas"))
         };
         assert!(explica("Backup PC (incompleto)", Fim::Conferido));
         assert!(!explica("Backup PC", Fim::Conferido));
         assert!(!explica("Backup PC (incompleto)", Fim::Cancelado));
+    }
+
+    #[test]
+    fn a_etiqueta_some_se_o_backup_nao_cabe_no_disco() {
+        let mut estado = escolha(Risco::Nenhum);
+        assert!(linhas_dos_discos(&estado)[0].sugerido);
+        estado.discos.as_mut().unwrap()[0].livre = 1;
+        assert!(!linhas_dos_discos(&estado)[0].sugerido);
     }
 
     #[test]
@@ -1441,9 +1454,15 @@ mod testes {
         assert_eq!(titulos(&tela(&r).bom_saber), [TIRAR]);
         (r.atalhos, r.na_nuvem) = (vec!["Jogos".into()], vec!["a.txt".into()]);
         assert_eq!(titulos(&tela(&r).bom_saber), ["1 atalho não foi copiado", "1 arquivo está só no OneDrive", TIRAR]);
+        assert!(tela(&r).bom_saber[..2].iter().all(|r| r.detalhe.contains("Veja qual no relatório")));
         (r.atalhos, r.na_nuvem) = (vec!["Jogos".into(); 2], vec!["a.txt".into(); 3]);
         assert_eq!(titulos(&tela(&r).bom_saber), ["2 atalhos não foram copiados", "3 arquivos estão só no OneDrive", TIRAR]);
-        assert!(tela(&r).bom_saber[..2].iter().all(|r| r.detalhe.contains("no relatório")));
+        let recados = tela(&r).bom_saber;
+        assert!(recados[..2].iter().all(|r| r.detalhe.contains("Veja quais no relatório")));
+        assert!(recados[0].detalhe.contains("pode estar fora do backup"));
+        // Sem o disco, não há relatório para ver
+        r.fim = Fim::Desconectado(Etapa::Copiando);
+        assert!(tela(&r).bom_saber.iter().all(|r| !r.detalhe.contains("relatório")));
     }
 
     #[test]
