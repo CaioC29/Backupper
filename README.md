@@ -55,6 +55,7 @@ Cada backup vai para uma pasta nova, com o nome do PC, a data e a hora. Para tro
 - Atalhos que levam a outra pasta (junções e links) não são seguidos. O relatório diz quais são e aonde levam. Os atalhos comuns, como os da Área de Trabalho, são copiados normalmente.
 - Muitos pendrives usam o formato FAT32, que não aceita arquivos de mais de 4 GB. O programa avisa quando isso acontecer. Formatar o pendrive em exFAT resolve, mas apaga o que há nele.
 - Só são salvas as pastas marcadas na lista. Programas, jogos instalados e senhas do navegador ficam de fora.
+- Dentro da sua pasta de usuário (`C:\Users\SeuNome`), o programa não mostra as pastas ocultas, as que começam com ponto, como `.ssh`, nem os arquivos soltos. Se precisar de uma dessas pastas, use **Adicionar pasta…**. Os arquivos soltos, copie à mão.
 
 As novidades de cada versão estão no [CHANGELOG](CHANGELOG.md). Se encontrar algum problema, [abra uma issue](https://github.com/CaioC29/Backupper/issues).
 
