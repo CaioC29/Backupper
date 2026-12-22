@@ -155,7 +155,7 @@ mod testes {
         let fim = |fim, falhas: usize| {
             let falha = |_| Falha { caminho: "a.txt".into(), motivo: "está aberto".into() };
             do_fim(&Resultado {
-                destino: None, arquivos: 0, bytes: 0, na_nuvem: 0, lista: Lista::NaoPedida,
+                destino: None, arquivos: 0, bytes: 0, na_nuvem: vec![], atalhos: vec![], lista: Lista::NaoPedida,
                 falhas: (0..falhas).map(falha).collect(), fim,
             })
         };

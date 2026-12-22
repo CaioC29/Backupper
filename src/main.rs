@@ -48,7 +48,7 @@ const ICONE_DE_PASTA: i32 = 6;
 /// Quantas falhas cabem na tela (o relatório tem todas)
 const MAXIMO_DE_FALHAS: usize = 100;
 
-const TIRAR_COM_SEGURANCA: &str = " Antes de tirar o pendrive, use “Remover hardware com segurança”.";
+const TIRAR_COM_SEGURANCA: &str = " Antes de desconectar o disco, use “Remover hardware com segurança”.";
 
 /// De onde veio uma pasta da lista
 #[derive(Clone, Copy, PartialEq)]
@@ -921,7 +921,8 @@ fn mostrar_andamento(janela: &Janela, estado: &Estado, backup: &Backup) {
     janela.set_aviso_alerta(false);
 }
 
-fn mostrar_resultado(janela: &Janela, estado: &Estado, r: &Resultado) {
+/// O título e o texto da tela final.
+fn texto_do_fim(estado: &Estado, r: &Resultado) -> (String, String) {
     let falhas = r.falhas.len();
     let copiados = format!("{} ({})", quantos(r.arquivos, "arquivo", "arquivos"), tamanho(r.bytes));
     let (titulo, mut texto) = match &r.fim {
@@ -944,29 +945,39 @@ fn mostrar_resultado(janela: &Janela, estado: &Estado, r: &Resultado) {
         ),
         Fim::Interrompido(motivo) => (motivo.clone(), format!("O backup ficou incompleto: só {copiados} foram salvos.")),
     };
-    let risco = estado.risco();
-    if matches!(r.fim, Fim::Conferido | Fim::SemConferir) {
-        texto += aviso_de_risco(risco);
+    let terminou = matches!(r.fim, Fim::Conferido | Fim::SemConferir);
+    if terminou {
+        texto += aviso_de_risco(estado.risco());
     }
-    if r.na_nuvem > 0 {
+    if !r.atalhos.is_empty() {
+        let n = r.atalhos.len() as u64;
+        texto += &format!(" {}: veja no relatório.", quantos(n, "atalho para outra pasta não foi copiado", "atalhos para outras pastas não foram copiados"));
+    }
+    if !r.na_nuvem.is_empty() {
         texto += &format!(
             " {} só no OneDrive, que continuam na nuvem e não foram copiados.",
-            quantos(r.na_nuvem, "arquivo está", "arquivos estão")
+            quantos(r.na_nuvem.len() as u64, "arquivo está", "arquivos estão")
         );
     }
-    if matches!(r.fim, Fim::Conferido | Fim::SemConferir) {
+    if terminou {
         texto += match r.lista {
             Lista::NaoPedida => "",
             Lista::Gravada => " A lista dos programas instalados também está na pasta.",
             Lista::Falhou => " Não deu para fazer a lista dos programas instalados.",
         };
     }
-    if r.fim == Fim::Conferido && estado.disco_de_destino().is_some_and(|d| d.removivel) {
+    if terminou && estado.disco_de_destino().is_some_and(|d| d.removivel) {
         texto += TIRAR_COM_SEGURANCA;
     }
+    (titulo, texto)
+}
+
+fn mostrar_resultado(janela: &Janela, estado: &Estado, r: &Resultado) {
+    let falhas = r.falhas.len();
+    let (titulo, texto) = texto_do_fim(estado, r);
     janela.set_titulo(titulo.into());
     janela.set_detalhe(texto.into());
-    janela.set_sucesso(r.fim == Fim::Conferido && falhas == 0 && risco == Risco::Nenhum);
+    janela.set_sucesso(r.fim == Fim::Conferido && falhas == 0 && estado.risco() == Risco::Nenhum);
 
     let linhas = r.falhas.iter().take(MAXIMO_DE_FALHAS).map(|f| LinhaFalha {
         nome: f.caminho.file_name().unwrap_or(f.caminho.as_os_str()).to_string_lossy().as_ref().into(),
@@ -1188,6 +1199,31 @@ mod testes {
         estado.destino = discos::sugerir(estado.discos.as_ref().unwrap());
         let aviso = aviso_da_escolha(&estado);
         assert_eq!((aviso.texto.as_str(), aviso.pode_comecar), ("Conecte um HD externo ou pendrive", false));
+    }
+
+    /// A tela final de um backup que copiou 2 arquivos para um disco que sai do PC
+    fn texto_final(fim: Fim, atalhos: usize) -> String {
+        let mut estado = escolha(Risco::Nenhum);
+        estado.discos.as_mut().unwrap()[0].removivel = true;
+        texto_do_fim(&estado, &Resultado {
+            destino: None, arquivos: 2, bytes: 10, na_nuvem: vec![], atalhos: vec!["Jogos".into(); atalhos],
+            lista: Lista::NaoPedida, falhas: vec![], fim,
+        }).1
+    }
+
+    #[test]
+    fn lembra_de_remover_com_seguranca_mesmo_sem_conferir() {
+        for fim in [Fim::Conferido, Fim::SemConferir] {
+            assert!(texto_final(fim, 0).contains("Antes de desconectar o disco"));
+        }
+        assert!(!texto_final(Fim::Desconectado(Etapa::Copiando), 0).contains("Antes de desconectar o disco"));
+    }
+
+    #[test]
+    fn a_tela_final_avisa_dos_atalhos_que_ficaram_de_fora() {
+        assert!(!texto_final(Fim::Conferido, 0).contains("atalho"));
+        assert!(texto_final(Fim::Conferido, 1).contains("1 atalho para outra pasta não foi copiado: veja no relatório"));
+        assert!(texto_final(Fim::Conferido, 2).contains("2 atalhos para outras pastas não foram copiados: veja no relatório"));
     }
 
     #[test]

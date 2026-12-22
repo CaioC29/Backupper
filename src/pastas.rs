@@ -78,12 +78,14 @@ pub enum Item {
     Arquivo(PathBuf, Metadata),
     /// Arquivo do OneDrive que só existe na nuvem: copiá-lo obrigaria a baixá-lo, e
     /// formatar o PC não o apaga
-    NaNuvem,
+    NaNuvem(PathBuf),
+    /// Leva a uma pasta ou arquivo de outro lugar (junção ou link)
+    Atalho(PathBuf),
     Falha(PathBuf, io::Error),
 }
 
 /// Passa por tudo que há dentro da pasta. `ver` devolve false para parar no meio.
-/// Atalhos de pasta (junções e links) ficam de fora: levariam a arquivos de outro lugar.
+/// Atalhos de pasta (junções e links) não são seguidos: levariam a arquivos de outro lugar.
 /// `menos` é uma pasta a ignorar: a do próprio backup, que pode estar dentro da `raiz`.
 pub fn percorrer(raiz: &Path, menos: Option<&Path>, mut ver: impl FnMut(Item) -> bool) {
     let mut pendentes = vec![raiz.to_path_buf()];
@@ -104,14 +106,16 @@ pub fn percorrer(raiz: &Path, menos: Option<&Path>, mut ver: impl FnMut(Item) ->
             // No Windows, os dados já vêm na listagem: não é preciso abrir cada arquivo
             let achado = match item.and_then(|i| Ok((i.path(), i.metadata()?))) {
                 Err(erro) => Item::Falha(pasta.clone(), erro),
-                Ok((_, dados)) if dados.is_symlink() => continue,
+                // Em Documentos, por exemplo, o Windows põe atalhos ocultos para Músicas e Imagens
+                Ok((_, dados)) if dados.is_symlink() && do_windows(&dados) => continue,
+                Ok((caminho, dados)) if dados.is_symlink() => Item::Atalho(caminho),
                 Ok((caminho, dados)) if dados.is_dir() => {
                     if menos != Some(&caminho) {
                         pendentes.push(caminho);
                     }
                     continue;
                 }
-                Ok((_, dados)) if so_na_nuvem(&dados) => Item::NaNuvem,
+                Ok((caminho, dados)) if so_na_nuvem(&dados) => Item::NaNuvem(caminho),
                 Ok((caminho, dados)) => Item::Arquivo(caminho, dados),
             };
             if !ver(achado) {
@@ -157,7 +161,7 @@ pub fn medir(raiz: &Path, mut avisar: impl FnMut(Medida) -> bool) -> Option<Medi
                 medida.bytes += dados.len();
                 medida.maior = medida.maior.max(dados.len());
             }
-            Item::NaNuvem => {}
+            Item::NaNuvem(_) | Item::Atalho(_) => {}
             Item::Falha(..) => medida.falhas += 1,
         }
         continuar

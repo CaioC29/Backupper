@@ -8,11 +8,14 @@ use std::{
 };
 
 use windows_sys::Win32::{
-    Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW},
+    Storage::FileSystem::{BusTypeUsb, GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW},
     System::{
         Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetErrorMode},
         IO::DeviceIoControl,
-        Ioctl::{DISK_EXTENT, VOLUME_DISK_EXTENTS},
+        Ioctl::{
+            DISK_EXTENT, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR,
+            STORAGE_PROPERTY_QUERY, StorageDeviceProperty, VOLUME_DISK_EXTENTS,
+        },
     },
 };
 
@@ -38,6 +41,7 @@ pub struct Disco {
     pub nome: String,
     pub livre: u64,
     pub total: u64,
+    /// Pendrive, cartão ou HD externo
     pub removivel: bool,
     /// Formato antigo, comum em pendrives, que não aceita arquivos de mais de 4 GB
     pub fat32: bool,
@@ -89,7 +93,7 @@ fn ler(letra: char) -> Option<Disco> {
 
     Some(Disco {
         letra, nome, livre, total,
-        removivel: tipo == REMOVIVEL,
+        removivel: tipo == REMOVIVEL || por_usb(letra), // para o Windows, um HD externo é fixo
         fat32: texto(&formato).starts_with("FAT"),
         risco: risco(letra, letra_do_windows(), discos_fisicos),
     })
@@ -108,26 +112,40 @@ fn risco(letra: char, do_windows: char, fisicos: impl Fn(char) -> Vec<u32>) -> R
     if fisicos(letra).iter().any(|disco| os_do_windows.contains(disco)) { Risco::MesmoDisco } else { Risco::Nenhum }
 }
 
-/// O número de cada disco físico em que a letra está: quase sempre um só.
-/// Vazio, se o Windows não disser. Só faz uma pergunta: não lê nem grava nada no disco.
+/// O número de cada disco físico em que a letra está: quase sempre um só. Vazio, se o
+/// Windows não disser.
 fn discos_fisicos(letra: char) -> Vec<u32> {
-    // Com acesso 0, dá para perguntar sem ser administrador
-    let Ok(volume) = OpenOptions::new().access_mode(0).open(format!(r"\\.\{letra}:")) else { return vec![] };
-    let mut resposta = [0u64; 64]; // cabem 21 pedaços; u64, para a memória ficar alinhada
-    let mut bytes = 0;
+    let Some(resposta) = perguntar(letra, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, &()) else { return vec![] };
+    let volume = resposta.as_ptr() as *const VOLUME_DISK_EXTENTS;
     unsafe {
-        let ok = DeviceIoControl(
-            volume.as_raw_handle(), IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, ptr::null(), 0,
-            resposta.as_mut_ptr() as _, size_of_val(&resposta) as u32, &mut bytes, ptr::null_mut(),
-        );
-        if ok == 0 {
-            return vec![];
-        }
-        let volume = resposta.as_ptr() as *const VOLUME_DISK_EXTENTS;
         let pedacos = &raw const (*volume).Extents as *const DISK_EXTENT;
         let pedacos = slice::from_raw_parts(pedacos, (*volume).NumberOfDiskExtents as usize);
         pedacos.iter().map(|pedaco| pedaco.DiskNumber).collect()
     }
+}
+
+fn por_usb(letra: char) -> bool {
+    let pergunta = STORAGE_PROPERTY_QUERY {
+        PropertyId: StorageDeviceProperty, QueryType: PropertyStandardQuery, AdditionalParameters: [0],
+    };
+    perguntar(letra, IOCTL_STORAGE_QUERY_PROPERTY, &pergunta)
+        .is_some_and(|resposta| unsafe { (*(resposta.as_ptr() as *const STORAGE_DEVICE_DESCRIPTOR)).BusType } == BusTypeUsb)
+}
+
+/// Faz uma pergunta ao Windows sobre o disco. Não lê nem grava nada nele. A resposta vem em
+/// u64 para a memória ficar alinhada, e nela cabem 21 pedaços de disco.
+fn perguntar<T>(letra: char, codigo: u32, pergunta: &T) -> Option<[u64; 64]> {
+    // Com acesso 0, dá para perguntar sem ser administrador
+    let volume = OpenOptions::new().access_mode(0).open(format!(r"\\.\{letra}:")).ok()?;
+    let mut resposta = [0u64; 64];
+    let mut bytes = 0;
+    let ok = unsafe {
+        DeviceIoControl(
+            volume.as_raw_handle(), codigo, pergunta as *const T as _, size_of::<T>() as u32,
+            resposta.as_mut_ptr() as _, size_of_val(&resposta) as u32, &mut bytes, ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(resposta)
 }
 
 /// O disco mais indicado: um pendrive, depois o que tiver mais espaço. O do Windows nunca é

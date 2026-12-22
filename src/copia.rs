@@ -109,7 +109,9 @@ pub struct Resultado {
     pub destino: Option<PathBuf>,
     pub arquivos: u64,
     pub bytes: u64,
-    pub na_nuvem: u64,
+    /// Os que só existem no OneDrive, e os atalhos para outras pastas: não são copiados
+    pub na_nuvem: Vec<PathBuf>,
+    pub atalhos: Vec<PathBuf>,
     pub lista: Lista,
     pub falhas: Vec<Falha>,
     pub fim: Fim,
@@ -141,7 +143,8 @@ pub fn fazer_backup(
     // Impede o PC de dormir no meio do backup
     unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
     let mut resultado = Resultado {
-        destino: None, arquivos: 0, bytes: 0, na_nuvem: 0, lista: Lista::NaoPedida, falhas: vec![], fim: Fim::Conferido,
+        destino: None, arquivos: 0, bytes: 0, na_nuvem: vec![], atalhos: vec![], lista: Lista::NaoPedida,
+        falhas: vec![], fim: Fim::Conferido,
     };
     match criar_pasta(raiz, nome) {
         Err(erro) => {
@@ -276,8 +279,12 @@ fn copiar_tudo(
                 return false;
             }
             let (caminho, dados) = match item {
-                Item::NaNuvem => {
-                    resultado.na_nuvem += 1;
+                Item::NaNuvem(caminho) => {
+                    resultado.na_nuvem.push(caminho);
+                    return true;
+                }
+                Item::Atalho(caminho) => {
+                    resultado.atalhos.push(caminho);
                     return true;
                 }
                 Item::Falha(caminho, erro) => {
@@ -559,9 +566,6 @@ fn relatorio(origens: &[Origem], resultado: &Resultado) -> String {
     let mut t = format!("\u{feff}Relatório do Backupper {}\n\nPC: {}\nTerminado em: {data} {hora}\nSituação: {situacao}\n", env!("CARGO_PKG_VERSION"), nome_do_pc());
     let _ = writeln!(t, "Arquivos copiados: {} ({} bytes)", resultado.arquivos, resultado.bytes);
     let _ = writeln!(t, "Falhas: {}", resultado.falhas.len());
-    if resultado.na_nuvem > 0 {
-        let _ = writeln!(t, "Arquivos que só estão no OneDrive (não copiados, continuam na nuvem): {}", resultado.na_nuvem);
-    }
     if resultado.lista == Lista::Falhou {
         t += "Não deu para fazer a lista de programas instalados\n";
     }
@@ -575,7 +579,19 @@ fn relatorio(origens: &[Origem], resultado: &Resultado) -> String {
             let _ = writeln!(t, "  {}\n    {}", falha.caminho.display(), falha.motivo);
         }
     }
-    t += "\nAtalhos para outras pastas (links e junções) não são seguidos.\n";
+    if !resultado.atalhos.is_empty() {
+        let _ = writeln!(t, "\nAtalhos para outras pastas (não foram copiados): {}", resultado.atalhos.len());
+        for atalho in &resultado.atalhos {
+            let leva = fs::read_link(atalho).map(|alvo| format!(", que leva a {}", alvo.display())).unwrap_or_default();
+            let _ = writeln!(t, "  {}{leva}", atalho.display());
+        }
+    }
+    if !resultado.na_nuvem.is_empty() {
+        let _ = writeln!(t, "\nSó no OneDrive (não foram copiados, continuam na nuvem): {}", resultado.na_nuvem.len());
+        for arquivo in &resultado.na_nuvem {
+            let _ = writeln!(t, "  {}", arquivo.display());
+        }
+    }
     t.replace('\n', "\r\n")
 }
 
@@ -598,7 +614,7 @@ fn motivo(erro: &io::Error) -> String {
 #[cfg(test)]
 mod testes {
     use super::*;
-    use std::time::{Duration, SystemTime};
+    use std::{process::Command, time::{Duration, SystemTime}};
 
     fn pedido<'a>(origens: &'a [Origem], raiz: &'a Path) -> Pedido<'a> {
         Pedido { origens, raiz, nome: "", lista: true, fat32: false }
@@ -857,6 +873,33 @@ mod testes {
         }
         assert_eq!(limpar_nome(&"ã".repeat(80)), "ã".repeat(MAIOR_NOME));
         assert_eq!(limpar_nome(&format!("{} b", "a".repeat(MAIOR_NOME - 1))), "a".repeat(MAIOR_NOME - 1));
+    }
+
+    #[test]
+    fn o_relatorio_diz_o_que_nao_foi_copiado() {
+        const SO_NA_NUVEM: u32 = 0x1000;
+        let t = Temp::nova("pulados");
+        let (o, fora) = (t.origem(), t.0.join("fora"));
+        fs::write(o.join("a.txt"), "a").unwrap();
+        OpenOptions::new().write(true).create_new(true).attributes(SO_NA_NUVEM).open(o.join("nuvem.txt")).unwrap();
+        fs::create_dir(&fora).unwrap();
+        fs::write(fora.join("importante.txt"), "x").unwrap();
+        // "Minhas Músicas" é como os que o Windows põe em Documentos: existe em todo PC, e avisar assustaria à toa
+        for nome in ["Jogos", "Minhas Músicas"] {
+            let comando = Command::new("cmd").args(["/c", "mklink", "/J"]).arg(o.join(nome)).arg(&fora).output();
+            assert!(comando.unwrap().status.success());
+        }
+        let comando = Command::new("attrib").args(["+h", "+s"]).arg(o.join("Minhas Músicas")).arg("/l").status();
+        assert!(comando.unwrap().success());
+
+        let r = t.rodar(&AtomicBool::new(false), |_| {});
+        assert_eq!((&r.fim, r.arquivos, r.falhas.len()), (&Fim::Conferido, 1, 0));
+        assert_eq!((&r.na_nuvem, &r.atalhos), (&vec![o.join("nuvem.txt")], &vec![o.join("Jogos")]));
+        let texto = fs::read_to_string(r.destino.unwrap().join("Relatório do backup.txt")).unwrap();
+        assert!(texto.contains(&format!("  {}\r\n", o.join("nuvem.txt").display())), "{texto}");
+        // Diz também aonde o atalho leva, para a pessoa saber o que falta salvar
+        assert!(texto.contains(&format!("  {}, que leva a {}\r\n", o.join("Jogos").display(), fora.display())), "{texto}");
+        assert!(!texto.contains("Minhas Músicas"), "{texto}");
     }
 
     #[test]
