@@ -45,6 +45,15 @@ export struct LinhaFalha {
     motivo: string,
 }
 
+export enum IconeDeRecado { atencao, tirar, lista, atalho, nuvem, pasta }
+
+// Um dos recados da tela final
+export struct LinhaRecado {
+    icone: IconeDeRecado,
+    titulo: string,
+    detalhe: string,
+}
+
 // O que a janela está mostrando
 export enum Fase { escolha, copiando, conferindo, fim }
 
@@ -977,26 +986,77 @@ component Andamento inherits VerticalLayout {
     }
 }
 
+component LinhaDeRecado inherits Rectangle {
+    in property <LinhaRecado> recado;
+    in property <bool> divisoria;
+    accessible-role: text;
+    accessible-label: root.recado.titulo + ". " + root.recado.detalhe;
+    if root.divisoria: Rectangle {
+        x: 14px;
+        y: 0;
+        width: parent.width - 28px;
+        height: 1px;
+        background: Cores.linha;
+    }
+    HorizontalLayout {
+        padding: 14px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: start;
+            Image {
+                width: 22px;
+                height: 22px;
+                source: root.recado.icone == IconeDeRecado.tirar ? @image-url("icones/tirar.svg")
+                    : root.recado.icone == IconeDeRecado.lista ? @image-url("icones/lista.svg")
+                    : root.recado.icone == IconeDeRecado.atalho ? @image-url("icones/abrir.svg")
+                    : root.recado.icone == IconeDeRecado.nuvem ? @image-url("icones/nuvem.svg")
+                    : root.recado.icone == IconeDeRecado.pasta ? @image-url("icones/pasta.svg")
+                    : @image-url("icones/atencao.svg");
+                colorize: Cores.apagado;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Text {
+                text: root.recado.titulo;
+                font-size: 17px;
+                font-weight: 600;
+                color: Cores.texto;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.recado.detalhe;
+                font-size: 15px;
+                color: Cores.apagado;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
 // Tela 3: como terminou
 component Resultado inherits VerticalLayout {
     in property <string> titulo;
-    in property <string> detalhe;
+    in property <string> resumo;
     in property <bool> sucesso;
+    in property <[LinhaRecado]> avisos;
+    in property <[LinhaRecado]> bom-saber;
     in property <[LinhaFalha]> falhas;
     in property <string> mais-falhas;
 
     HorizontalLayout {
-        spacing: 16px;
+        padding-top: 8px;
+        spacing: 18px;
         VerticalLayout {
-            alignment: start;
+            alignment: center;
             Rectangle {
-                width: 44px;
-                height: 44px;
-                border-radius: 22px;
+                width: 60px;
+                height: 60px;
+                border-radius: 30px;
                 background: root.sucesso ? Cores.destaque : Cores.alerta;
                 Image {
-                    width: 26px;
-                    height: 26px;
+                    width: 34px;
+                    height: 34px;
                     source: root.sucesso ? @image-url("icones/marca.svg") : @image-url("icones/atencao.svg");
                     colorize: root.sucesso ? Cores.no-destaque : Cores.painel;
                 }
@@ -1004,20 +1064,29 @@ component Resultado inherits VerticalLayout {
         }
         VerticalLayout {
             horizontal-stretch: 1;
+            alignment: center;
             spacing: 4px;
             Text {
                 text: root.titulo;
-                font-size: 22px;
+                font-size: 26px;
                 font-weight: 600;
                 color: Cores.texto;
                 wrap: word-wrap;
             }
             Text {
-                text: root.detalhe;
-                font-size: 14px;
+                text: root.resumo;
+                font-size: 16px;
                 color: Cores.apagado;
                 wrap: word-wrap;
             }
+        }
+    }
+    if root.avisos.length > 0: VerticalLayout {
+        padding-top: 24px;
+        spacing: 12px;
+        for aviso in root.avisos: CaixaDeAviso {
+            titulo: aviso.titulo;
+            detalhe: aviso.detalhe;
         }
     }
     if root.falhas.length > 0: VerticalLayout {
@@ -1026,7 +1095,6 @@ component Resultado inherits VerticalLayout {
         Titulo { text: "O que falhou"; }
         Painel {
             for falha[i] in root.falhas: Rectangle {
-                height: 48px;
                 if i > 0: Rectangle {
                     x: 14px;
                     y: 0;
@@ -1034,21 +1102,40 @@ component Resultado inherits VerticalLayout {
                     height: 1px;
                     background: Cores.linha;
                 }
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    NomeDetalhe {
-                        nome: falha.nome;
-                        detalhe: falha.motivo;
-                        alerta: true;
+                VerticalLayout {
+                    padding: 14px;
+                    padding-top: 11px;
+                    padding-bottom: 11px;
+                    Text {
+                        text: falha.nome;
+                        font-size: 16px;
+                        color: Cores.texto;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: falha.motivo;
+                        font-size: 14px;
+                        color: Cores.alerta;
+                        wrap: word-wrap;
                     }
                 }
             }
         }
         if root.mais-falhas != "": Text {
             text: root.mais-falhas;
-            font-size: 12px;
+            font-size: 14px;
             color: Cores.apagado;
+        }
+    }
+    if root.bom-saber.length > 0: VerticalLayout {
+        padding-top: 24px;
+        spacing: 10px;
+        Titulo { text: "Bom saber"; }
+        Painel {
+            for recado[i] in root.bom-saber: LinhaDeRecado {
+                recado: recado;
+                divisoria: i > 0;
+            }
         }
     }
 }
@@ -1094,6 +1181,8 @@ export component Janela inherits Window {
     in property <string> arquivos-prontos;
     in property <string> arquivos-falhas;
     in property <bool> sucesso;
+    in property <[LinhaRecado]> avisos;     // o que resolver antes de formatar o PC
+    in property <[LinhaRecado]> bom-saber;
     in property <[LinhaFalha]> falhas;
     in property <string> mais-falhas;
     in property <bool> tem-pasta;
@@ -1191,8 +1280,10 @@ export component Janela inherits Window {
                 }
                 if root.fase == Fase.fim: Resultado {
                     titulo: root.titulo;
-                    detalhe: root.detalhe;
+                    resumo: root.detalhe;
                     sucesso: root.sucesso;
+                    avisos: root.avisos;
+                    bom-saber: root.bom-saber;
                     falhas: root.falhas;
                     mais-falhas: root.mais-falhas;
                 }
