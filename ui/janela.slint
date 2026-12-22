@@ -21,6 +21,7 @@ export struct LinhaDisco {
     detalhe: string,
     alerta: bool,
     escolhido: bool,
+    sugerido: bool,
 }
 
 export struct LinhaAndamento {
@@ -64,6 +65,8 @@ global Cores {
     out property <color> no-destaque: #1a0b0c;                    // texto em cima do destaque
     // Avisos e erros ficam em âmbar: em vermelho, pareceriam só mais um destaque
     out property <color> alerta: escuro ? #f0b866 : #8f5200;
+    out property <color> aviso-fundo: escuro ? #33291b : #fdf1dd; // a caixa dos avisos importantes
+    out property <color> aviso-borda: escuro ? #6d5230 : #dcb577;
 }
 
 // Na mesma ordem de PASTAS em src/pastas.rs
@@ -275,6 +278,47 @@ component Painel inherits Rectangle {
     VerticalLayout {
         padding: 4px;
         @children
+    }
+}
+
+// Para o que a pessoa precisa ver antes de continuar
+component CaixaDeAviso inherits Rectangle {
+    in property <string> titulo;
+    in property <string> detalhe;
+    accessible-role: text;
+    accessible-label: root.titulo + ". " + root.detalhe;
+    background: Cores.aviso-fundo;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Cores.aviso-borda;
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: start;
+            Image {
+                width: 24px;
+                height: 24px;
+                source: @image-url("icones/triangulo.svg");
+                colorize: Cores.alerta;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Text {
+                text: root.titulo;
+                font-size: 17px;
+                font-weight: 600;
+                color: Cores.alerta;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.detalhe;
+                font-size: 15px;
+                color: Cores.texto;
+                wrap: word-wrap;
+            }
+        }
     }
 }
 
@@ -519,6 +563,7 @@ component Escolha inherits VerticalLayout {
     in property <[LinhaPasta]> pastas;
     in property <[LinhaDisco]> discos;
     in property <bool> procurando-discos;
+    in property <bool> sem-sugestao;
     in property <string> versao;
     in property <bool> tem-adicionadas;
     in property <Marca> todas;
@@ -698,9 +743,16 @@ component Escolha inherits VerticalLayout {
     Titulo { text: "Onde guardar"; }
     Rectangle { height: 10px; }
     Painel {
-        if root.discos.length == 0: Text {
+        if root.sem-sugestao: VerticalLayout {
+            padding: 6px;
+            CaixaDeAviso {
+                titulo: "Conecte um HD externo ou pendrive";
+                detalhe: "Ele aparece aqui sozinho, em alguns segundos.";
+            }
+        }
+        if root.procurando-discos: Text {
             height: 48px;
-            text: root.procurando-discos ? "Procurando discos…" : "Nenhum disco encontrado";
+            text: "Procurando discos…";
             vertical-alignment: center;
             horizontal-alignment: center;
             font-size: 14px;
@@ -709,7 +761,7 @@ component Escolha inherits VerticalLayout {
         for disco[i] in root.discos: Linha {
             divisoria: i > 0;
             accessible-role: radio-button;
-            accessible-label: disco.nome + ", " + disco.detalhe;
+            accessible-label: disco.nome + ", " + disco.detalhe + (disco.sugerido ? ". Sugerido" : "");
             accessible-checkable: true;
             accessible-checked: disco.escolhido;
             accessible-action-default => { root.escolher-disco(i); }
@@ -729,6 +781,25 @@ component Escolha inherits VerticalLayout {
                 nome: disco.nome;
                 detalhe: disco.detalhe;
                 alerta: disco.alerta;
+            }
+            if disco.sugerido: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 24px;
+                    border-radius: 12px;
+                    background: Cores.linha;
+                    HorizontalLayout {
+                        padding-left: 11px;
+                        padding-right: 11px;
+                        Text {
+                            text: "Sugerido";
+                            vertical-alignment: center;
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: Cores.texto;
+                        }
+                    }
+                }
             }
         }
         if root.discos.length > 0: LinhaDoNome {
@@ -984,6 +1055,7 @@ export component Janela inherits Window {
     in property <[LinhaPasta]> pastas;
     in property <[LinhaDisco]> discos;
     in property <bool> procurando-discos: true;
+    in property <bool> sem-sugestao;        // nenhum disco seguro para o backup
     in property <Marca> todas;
     in property <string> recado;            // por que uma pasta não pôde ser adicionada
     // O grupo "Outras pastas deste PC". As duas listas ficam vazias enquanto ele está fechado
@@ -1076,6 +1148,7 @@ export component Janela inherits Window {
                     pastas: root.pastas;
                     discos: root.discos;
                     procurando-discos: root.procurando-discos;
+                    sem-sugestao: root.sem-sugestao;
                     versao: root.versao;
                     tem-adicionadas: root.tem-adicionadas;
                     abrir-da-lista(i) => { root.abrir-da-lista(i); }

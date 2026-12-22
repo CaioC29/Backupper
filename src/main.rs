@@ -736,20 +736,9 @@ fn mostrar_escolha(janela: &Janela, estado: &Estado) {
         Marca::Parcial
     });
 
-    let linhas = estado.discos.iter().flatten().map(|d| LinhaDisco {
-        nome: format!("{} ({}:)", d.nome, d.letra).into(),
-        detalhe: match d.risco {
-            Risco::Nenhum => format!("{} livres de {}", tamanho(d.livre), tamanho(d.total)),
-            Risco::Desconhecido => format!("{} livres. Pode estar no disco do Windows", tamanho(d.livre)),
-            Risco::MesmoDisco => format!("{} livres. É o mesmo disco do Windows", tamanho(d.livre)),
-            Risco::DiscoDoWindows => "É o disco do Windows: o backup some se você formatar".into(),
-        }
-        .into(),
-        alerta: d.risco != Risco::Nenhum,
-        escolhido: estado.destino == Some(d.letra),
-    });
-    atualizar(&janela.get_discos(), linhas.collect());
+    atualizar(&janela.get_discos(), linhas_dos_discos(estado));
     janela.set_procurando_discos(estado.discos.is_none());
+    janela.set_sem_sugestao(estado.discos.as_ref().is_some_and(|d| discos::sugerir(d).is_none()));
     janela.set_nome_do_backup(copia::limpar_nome(&estado.nome).into());
     janela.set_data_do_backup(copia::agora().0.into());
     let so_a_lista = estado.quer_so_a_lista();
@@ -768,6 +757,25 @@ fn mostrar_escolha(janela: &Janela, estado: &Estado) {
     janela.set_aviso(aviso.texto.into());
     janela.set_aviso_alerta(aviso.alerta);
     janela.set_pode_comecar(aviso.pode_comecar);
+}
+
+fn linhas_dos_discos(estado: &Estado) -> Vec<LinhaDisco> {
+    let discos = estado.discos.as_deref().unwrap_or_default();
+    let sugerido = discos::sugerir(discos);
+    let linha = |d: &Disco| LinhaDisco {
+        nome: format!("{} ({}:)", d.nome, d.letra).into(),
+        detalhe: match d.risco {
+            Risco::Nenhum => format!("{} livres de {}", tamanho(d.livre), tamanho(d.total)),
+            Risco::Desconhecido => format!("{} livres. Pode estar no disco do Windows", tamanho(d.livre)),
+            Risco::MesmoDisco => format!("{} livres. É o mesmo disco do Windows", tamanho(d.livre)),
+            Risco::DiscoDoWindows => "É o disco do Windows: o backup some se você formatar".into(),
+        }
+        .into(),
+        alerta: d.risco != Risco::Nenhum,
+        escolhido: estado.destino == Some(d.letra),
+        sugerido: sugerido == Some(d.letra),
+    };
+    discos.iter().map(linha).collect()
 }
 
 /// A frase da linha "Outras pastas", e se ela é um alerta
@@ -1219,6 +1227,28 @@ mod testes {
         estado.destino = discos::sugerir(estado.discos.as_ref().unwrap());
         let aviso = aviso_da_escolha(&estado);
         assert_eq!((aviso.texto.as_str(), aviso.pode_comecar), ("Conecte um HD externo ou pendrive", false));
+    }
+
+    #[test]
+    fn a_etiqueta_fica_no_disco_sugerido_e_a_ordem_nao_muda() {
+        let mut estado = escolha(Risco::Nenhum);
+        let disco = |letra, removivel, livre, risco| Disco {
+            letra, nome: "Disco".into(), livre, total: 1000, removivel, fat32: false, risco,
+        };
+        estado.discos = Some(vec![
+            disco('C', false, 900, Risco::DiscoDoWindows),
+            disco('D', false, 500, Risco::Nenhum),
+            disco('E', true, 10, Risco::Nenhum),
+        ]);
+        // O usuário trocou a sugestão pelo D:, mas a etiqueta continua no pendrive
+        estado.destino = Some('D');
+        let linhas: Vec<_> =
+            linhas_dos_discos(&estado).into_iter().map(|l| (l.nome.to_string(), l.sugerido, l.escolhido)).collect();
+        assert_eq!(linhas, [
+            ("Disco (C:)".into(), false, false),
+            ("Disco (D:)".into(), false, true),
+            ("Disco (E:)".into(), true, false),
+        ]);
     }
 
     /// A tela final de um backup que copiou 2 arquivos para um disco que sai do PC
