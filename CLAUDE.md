@@ -52,7 +52,7 @@ cargo build --release
   ```
 
   A pasta deve ter `Área de Trabalho`, `Documentos`, `Downloads`, `Imagens`, `Vídeos`,
-  `Músicas`, `raiz` (faz o papel de `C:\`) e `destino`. `BACKUPPER_VERSAO=1.0.0-beta.1` finge uma
+  `Músicas`, `raiz` (faz o papel de `C:\`, e `raiz\Users\Eu`, o da pasta da pessoa) e `destino`. `BACKUPPER_VERSAO=1.0.0-beta.1` finge uma
   versão antiga, para ver o aviso de atualização.
 - Depois, compile de novo sem `--features teste`: o modo de teste não pode ir para ninguém.
 

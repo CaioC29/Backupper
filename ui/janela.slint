@@ -524,10 +524,11 @@ component Escolha inherits VerticalLayout {
     in property <Marca> todas;
     in property <string> recado;
     in property <[LinhaPasta]> encontradas;
-    in property <bool> tem-encontradas;
+    in property <[string]> outras-contas;
+    in property <bool> tem-grupo;
     in property <bool> grupo-aberto;
-    in property <string> grupo-titulo;
     in property <string> grupo-detalhe;
+    in property <bool> grupo-alerta;
     in property <bool> escolhendo;
     in property <string> nome-do-backup;
     in property <string> data-do-backup;
@@ -583,10 +584,10 @@ component Escolha inherits VerticalLayout {
             tirar => { root.tirar-pasta(pasta.id); }
             abrir => { root.abrir-da-lista(pasta.id); }
         }
-        if root.tem-encontradas: Linha {
+        if root.tem-grupo: Linha {
             divisoria: true;
             accessible-role: button;
-            accessible-label: root.grupo-titulo + ". " + root.grupo-detalhe;
+            accessible-label: "Outras pastas deste PC. " + root.grupo-detalhe;
             accessible-expandable: true;
             accessible-expanded: root.grupo-aberto;
             accessible-action-default => { root.alternar-grupo(); }
@@ -605,8 +606,9 @@ component Escolha inherits VerticalLayout {
                 cor: Cores.apagado;
             }
             NomeDetalhe {
-                nome: root.grupo-titulo;
+                nome: "Outras pastas deste PC";
                 detalhe: root.grupo-detalhe;
+                alerta: root.grupo-alerta;
             }
         }
         for pasta in root.encontradas: LinhaDePasta {
@@ -615,6 +617,28 @@ component Escolha inherits VerticalLayout {
             guardar-lugar: root.tem-adicionadas;
             alternar => { root.alternar-pasta(pasta.id); }
             abrir => { root.abrir-da-lista(pasta.id); }
+        }
+        // O Windows não deixa ler as pastas de outra conta: só dá para avisar que ela existe
+        for conta in root.outras-contas: Linha {
+            divisoria: true;
+            clicavel: false;
+            accessible-role: text;
+            accessible-label: "Outro usuário do PC: " + conta + ". " + aviso.detalhe;
+            Rectangle { width: 48px; }
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 20px;
+                    height: 20px;
+                    source: @image-url("icones/atencao.svg");
+                    colorize: Cores.alerta;
+                }
+            }
+            aviso := NomeDetalhe {
+                nome: conta;
+                detalhe: "Para salvar as pastas desta conta, entre nela e abra o Backupper";
+                alerta: true;
+            }
         }
         Linha {
             divisoria: true;
@@ -962,11 +986,13 @@ export component Janela inherits Window {
     in property <bool> procurando-discos: true;
     in property <Marca> todas;
     in property <string> recado;            // por que uma pasta não pôde ser adicionada
-    in property <[LinhaPasta]> encontradas; // as de C:\, só quando o grupo está aberto
-    in property <bool> tem-encontradas;
+    // O grupo "Outras pastas deste PC". As duas listas ficam vazias enquanto ele está fechado
+    in property <[LinhaPasta]> encontradas;
+    in property <[string]> outras-contas;
+    in property <bool> tem-grupo;
     in property <bool> grupo-aberto;
-    in property <string> grupo-titulo;
     in property <string> grupo-detalhe;
+    in property <bool> grupo-alerta;
     in-out property <bool> escolhendo;      // a janela de escolher pasta está aberta
     in property <string> versao;
     in property <string> nome-do-backup;
@@ -1056,10 +1082,11 @@ export component Janela inherits Window {
                     todas: root.todas;
                     recado: root.recado;
                     encontradas: root.encontradas;
-                    tem-encontradas: root.tem-encontradas;
+                    outras-contas: root.outras-contas;
+                    tem-grupo: root.tem-grupo;
                     grupo-aberto: root.grupo-aberto;
-                    grupo-titulo: root.grupo-titulo;
                     grupo-detalhe: root.grupo-detalhe;
+                    grupo-alerta: root.grupo-alerta;
                     escolhendo: root.escolhendo;
                     nome-do-backup: root.nome-do-backup;
                     data-do-backup: root.data-do-backup;

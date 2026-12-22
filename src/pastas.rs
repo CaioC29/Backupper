@@ -159,43 +159,87 @@ pub fn medir(raiz: &Path, mut avisar: impl FnMut(Medida) -> bool) -> Option<Medi
 // ---------------------------------------------------------------------------
 // Outras pastas, além das do usuário
 // ---------------------------------------------------------------------------
-/// Pastas na raiz do disco do Windows que não são do sistema nem de fabricantes: no PC de
-/// outra pessoa, é fácil formatar sem saber que elas existem.
-pub fn encontrar_na_raiz() -> Vec<PathBuf> {
+/// O que pode ficar para trás ao formatar o PC de outra pessoa, sem ninguém saber que existe
+pub struct Achados {
+    pub pastas: Vec<PathBuf>,
+    /// Os nomes das outras contas do PC. O Windows não deixa ler as pastas delas daqui
+    pub outras_contas: Vec<String>,
+}
+
+pub fn procurar_outras() -> Achados {
+    let (raiz, pessoa) = match pasta_de_teste() {
+        Some(teste) => (teste.join("raiz"), teste.join(r"raiz\Users\Eu")),
+        None => (disco_do_sistema().into(), std::env::var_os("USERPROFILE").unwrap_or_default().into()),
+    };
+    let mut pastas = na_raiz(&raiz);
+    pastas.extend(soltas(&pessoa));
+    Achados { pastas, outras_contas: outras_contas(&pessoa) }
+}
+
+/// Pastas na raiz do disco do Windows que não são do sistema nem de fabricantes.
+fn na_raiz(raiz: &Path) -> Vec<PathBuf> {
     const IGNORAR: [&str; 24] = [
         "windows", "windows.old", "program files", "program files (x86)", "programdata", "users",
         "perflogs", "recovery", "documents and settings", "msocache", "config.msi", "inetpub", "esd",
         "intel", "amd", "nvidia", "msi", "dell", "hp", "swsetup", "drivers", "xboxgames",
         "windowsapps", "onedrivetemp",
     ];
-    const OCULTA_OU_SISTEMA: u32 = 0x2 | 0x4;
+    com_algo(a_vista(raiz, |nome| !nome.starts_with('$') && !IGNORAR.contains(&nome)))
+}
 
-    let raiz = match pasta_de_teste() {
-        Some(teste) => teste.join("raiz"),
-        None => PathBuf::from(disco_do_sistema()),
-    };
-    let mut achadas: Vec<PathBuf> = fs::read_dir(raiz)
+/// As pastas soltas dentro da pasta da pessoa, como C:\Users\Ana\Projetos. As que começam com
+/// ponto são configurações de programas, e o que está no OneDrive continua na nuvem.
+fn soltas(pessoa: &Path) -> Vec<PathBuf> {
+    const IGNORAR: [&str; 6] =
+        ["links", "favorites", "searches", "crossdevice", "intelgraphicsprofiles", "microsoftedgebackups"];
+    com_algo(a_vista(pessoa, |nome| !nome.starts_with(['.', '$']) && !nome.starts_with("onedrive") && !IGNORAR.contains(&nome)))
+}
+
+/// `pessoa` é a pasta de quem está usando o programa: as outras contas ficam ao lado dela.
+fn outras_contas(pessoa: &Path) -> Vec<String> {
+    let Some(contas) = pessoa.parent() else { return vec![] };
+    let esta = chave(pessoa);
+    // As demais são do próprio Windows ou de serviços, como bancos de dados
+    a_vista(contas, |nome| {
+        !nome.starts_with('.') && !nome.contains('$') && !nome.starts_with("default")
+            && !["public", "wdagutilityaccount"].contains(&nome)
+    })
+    .into_iter()
+    .filter(|conta| chave(conta) != esta)
+    .map(|conta| nome_de(&conta))
+    .collect()
+}
+
+/// As pastas que o Explorer mostra dentro desta, em ordem alfabética. `serve` recebe o nome
+/// em minúsculas.
+fn a_vista(pasta: &Path, serve: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+    const OCULTA_OU_SISTEMA: u32 = 0x2 | 0x4;
+    let mut achadas: Vec<PathBuf> = fs::read_dir(pasta)
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|item| {
-            let nome = item.file_name().to_string_lossy().to_lowercase();
-            !nome.starts_with('$') && !IGNORAR.contains(&nome.as_str())
-        })
+        .filter(|item| serve(&item.file_name().to_string_lossy().to_lowercase()))
         .filter(|item| {
             item.metadata().is_ok_and(|d| {
                 d.is_dir() && !d.is_symlink() && d.file_attributes() & OCULTA_OU_SISTEMA == 0
             })
         })
         .map(|item| item.path())
-        .filter(|pasta| fs::read_dir(pasta).is_ok_and(|mut itens| itens.next().is_some())) // não vazia
         .collect();
     achadas.sort_by_key(|p| p.to_string_lossy().to_lowercase());
     achadas
 }
 
+/// Tira as vazias. O desktop.ini não conta: o Windows o põe sozinho, para guardar o ícone.
+fn com_algo(mut pastas: Vec<PathBuf>) -> Vec<PathBuf> {
+    pastas.retain(|pasta| {
+        fs::read_dir(pasta).is_ok_and(|itens| itens.flatten().any(|i| !i.file_name().eq_ignore_ascii_case("desktop.ini")))
+    });
+    pastas
+}
+
 /// Ex.: "C:\"
-pub fn disco_do_sistema() -> String {
+fn disco_do_sistema() -> String {
     std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()) + "\\"
 }
 
@@ -289,6 +333,50 @@ mod testes {
         let usados = ["Documentos", "Trabalho", "Trabalho (2)"];
         assert_eq!(nome_livre(Path::new(r"D:\Fotos"), &usados), "Fotos");
         assert_eq!(nome_livre(Path::new(r"D:\trabalho"), &usados), "trabalho (3)");
+    }
+
+    /// Uma pasta `Users` temporária, apagada no fim, com o que cada teste pedir
+    struct Usuarios(PathBuf);
+    impl Usuarios {
+        fn novo(teste: &str, arquivos: &[&str]) -> Self {
+            let pasta = std::env::temp_dir().join(format!("backupper-{teste}-{}", std::process::id()));
+            for arquivo in arquivos {
+                let arquivo = pasta.join(arquivo);
+                fs::create_dir_all(arquivo.parent().unwrap()).unwrap();
+                fs::write(arquivo, "x").unwrap();
+            }
+            Usuarios(pasta)
+        }
+        fn esconder(&self, pasta: &str) {
+            assert!(std::process::Command::new("attrib").arg("+h").arg(self.0.join(pasta)).status().unwrap().success());
+        }
+    }
+    impl Drop for Usuarios {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn mostra_as_pastas_soltas_da_pessoa_sem_as_do_sistema() {
+        let u = Usuarios::novo("soltas", &[
+            "Ana/Projetos/a.txt", "Ana/Saved Games/jogo.sav", "Ana/Contacts/desktop.ini", "Ana/.cache/a", "Ana/Links/a.lnk",
+            "Ana/OneDrive/a.txt", "Ana/OneDrive - Empresa/a.txt", "Ana/AppData/a", "Ana/solto.txt",
+        ]);
+        fs::create_dir(u.0.join("Ana/Vazia")).unwrap();
+        u.esconder("Ana/AppData");
+        let achadas: Vec<String> = soltas(&u.0.join("Ana")).iter().map(|p| nome_de(p)).collect();
+        assert_eq!(achadas, ["Projetos", "Saved Games"]);
+        assert!(soltas(&u.0.join("não existe")).is_empty());
+    }
+
+    #[test]
+    fn encontra_as_outras_contas_do_pc() {
+        let u = Usuarios::novo("contas", &[
+            "Ana/a", "Maria/a", "joão/a", "Public/a", "Default/a", "defaultuser0/a", "DefaultAppPool/a",
+            "MSSQL$SQLEXPRESS/a", ".NET v4.5/a", "desktop.ini",
+        ]);
+        u.esconder("Default");
+        // A própria pessoa fica de fora, mesmo que o Windows diga o nome com outras maiúsculas
+        assert_eq!(outras_contas(&u.0.join("ANA")), ["joão", "Maria"]);
     }
 
     #[test]

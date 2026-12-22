@@ -37,7 +37,7 @@ Cada backup vai para uma pasta nova, com o nome do PC, a data e a hora. Para tro
 ## O que ele faz
 
 - **Encontra as pastas certas**, mesmo que o OneDrive ou você as tenha mudado de lugar
-- **Mostra as pastas esquecidas** em `C:\`, para você não formatar sem saber que elas existem
+- **Mostra as pastas esquecidas** em `C:\` e na sua pasta de usuário, e avisa se o PC tem outras contas, para você não formatar sem saber que elas existem
 - **Mostra o tamanho** de cada pasta e avisa se não couber no disco
 - **Mostra cada arquivo** enquanto copia e confere, com um ✓ ou o motivo da falha
 - **Mostra o andamento no ícone** da barra de tarefas, para você acompanhar com a janela minimizada

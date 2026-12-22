@@ -34,7 +34,7 @@ use windows_sys::Win32::{
     },
 };
 
-use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
+use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 slint::include_modules!();
 
@@ -57,7 +57,7 @@ enum Grupo {
     Padrao,
     /// Foi o usuário que acrescentou, então ele também pode tirar da lista
     Adicionada,
-    /// O programa achou em C:\. Fica no grupo "Outras pastas", que abre e fecha
+    /// O programa achou em C:\ ou solta na pasta da pessoa. Fica no grupo "Outras pastas", que abre e fecha
     Encontrada,
 }
 
@@ -112,12 +112,14 @@ struct Estado {
     pastas: Vec<Pasta>,
     proximo_id: u32,
     medindo: bool, // se já há uma thread medindo as pastas
-    /// Se o grupo das pastas encontradas em C:\ está aberto
+    /// Se o grupo das pastas encontradas está aberto
     grupo_aberto: bool,
     /// O nome que o usuário deu ao backup. Vazio: o do PC
     nome: String,
     /// Por que a última pasta escolhida não entrou na lista
     recado: Option<String>,
+    /// Os nomes das outras contas do PC, cujas pastas o Windows não deixa ler daqui
+    outras_contas: Vec<String>,
     discos: Option<Vec<Disco>>, // None: ainda procurando
     letras: u32,                // discos que existiam na última busca
     destino: Option<char>,
@@ -158,7 +160,7 @@ impl Estado {
         }
     }
 
-    /// Atualiza o grupo das pastas encontradas em C:\, sem perder o que já foi marcado
+    /// Atualiza o grupo das pastas encontradas, sem perder o que já foi marcado
     fn por_encontradas(&mut self, caminhos: Vec<PathBuf>) {
         self.pastas.retain(|p| p.grupo != Grupo::Encontrada || caminhos.contains(&p.caminho));
         for caminho in caminhos {
@@ -242,6 +244,7 @@ fn main() -> Result<(), slint::PlatformError> {
     janela.set_versao(format!("v{}", versoes::atual()).into());
     janela.set_pastas(ModelRc::new(VecModel::<LinhaPasta>::default()));
     janela.set_encontradas(ModelRc::new(VecModel::<LinhaPasta>::default()));
+    janela.set_outras_contas(ModelRc::new(VecModel::<SharedString>::default()));
     janela.set_discos(ModelRc::new(VecModel::<LinhaDisco>::default()));
     janela.set_andamento(ModelRc::new(VecModel::<LinhaAndamento>::default()));
     janela.set_arquivos(ModelRc::new(VecModel::<LinhaArquivo>::default()));
@@ -384,11 +387,12 @@ fn ler_em_segundo_plano(fraca: &Fraca, comum: &EstadoComum) {
     thread::spawn(move || {
         ler_discos(&fraca, &comum);
         medir_pastas(&fraca, &comum);
-        let encontradas = pastas::encontrar_na_raiz();
+        let achados = pastas::procurar_outras();
         {
             let mut estado = comum.lock().unwrap();
             if estado.backup.is_none() {
-                estado.por_encontradas(encontradas);
+                estado.por_encontradas(achados.pastas);
+                estado.outras_contas = achados.outras_contas;
             }
         }
         redesenhar(&fraca, &comum);
@@ -704,16 +708,12 @@ fn mostrar_escolha(janela: &Janela, estado: &Estado) {
     let todas = || estado.pastas.iter().enumerate();
     let (encontradas, principais): (Vec<_>, Vec<_>) = todas().partition(|(_, p)| p.grupo == Grupo::Encontrada);
     janela.set_grupo_aberto(estado.grupo_aberto);
-    janela.set_tem_encontradas(!encontradas.is_empty());
-    janela.set_grupo_titulo(format!("Outras pastas em {}", pastas::disco_do_sistema()).into());
-    let marcadas = encontradas.iter().filter(|(_, p)| p.marcada).count();
-    let nomes: Vec<&str> = encontradas.iter().map(|(_, p)| p.nome.as_str()).collect();
-    janela.set_grupo_detalhe(match (estado.grupo_aberto, marcadas) {
-        (true, _) => "Marque as que quiser salvar".into(),
-        (false, 0) => format!("Clique para ver: {}", nomes.join(", ")).into(),
-        (false, n) => format!("{} de {}", quantos(n as u64, "marcada", "marcadas"), nomes.len()).into(),
-    });
-    let encontradas = if estado.grupo_aberto { encontradas } else { vec![] };
+    janela.set_tem_grupo(!encontradas.is_empty() || !estado.outras_contas.is_empty());
+    let (detalhe, alerta) = detalhe_do_grupo(estado);
+    janela.set_grupo_detalhe(detalhe.into());
+    janela.set_grupo_alerta(alerta);
+    let (encontradas, contas) = if estado.grupo_aberto { (encontradas, &estado.outras_contas[..]) } else { (vec![], &[][..]) };
+    atualizar(&janela.get_outras_contas(), contas.iter().map(SharedString::from).collect());
     atualizar(&janela.get_encontradas(), encontradas.into_iter().map(linha).collect());
     atualizar(&janela.get_pastas(), principais.into_iter().map(linha).collect());
 
@@ -758,6 +758,24 @@ fn mostrar_escolha(janela: &Janela, estado: &Estado) {
     janela.set_aviso(aviso.texto.into());
     janela.set_aviso_alerta(aviso.alerta);
     janela.set_pode_comecar(aviso.pode_comecar);
+}
+
+/// A frase da linha "Outras pastas", e se ela é um alerta
+fn detalhe_do_grupo(estado: &Estado) -> (String, bool) {
+    let encontradas: Vec<&Pasta> = estado.pastas.iter().filter(|p| p.grupo == Grupo::Encontrada).collect();
+    let marcadas = encontradas.iter().filter(|p| p.marcada).count();
+    let nomes: Vec<&str> = encontradas.iter().map(|p| p.nome.as_str()).collect();
+    let contas = estado.outras_contas.join(", ");
+    match (estado.grupo_aberto, marcadas) {
+        (true, _) if nomes.is_empty() => ("Nenhuma pasta para marcar aqui".into(), false),
+        (true, _) => ("Marque as que quiser salvar".into(), false),
+        (false, 0) => match estado.outras_contas.len() {
+            0 => (format!("Clique para ver: {}", nomes.join(", ")), false),
+            1 => (format!("Este PC tem outro usuário: {contas}"), true),
+            _ => (format!("Este PC tem outros usuários: {contas}"), true),
+        },
+        (false, n) => (format!("{} de {}", quantos(n as u64, "marcada", "marcadas"), nomes.len()), false),
+    }
 }
 
 /// O que aparece ao lado do botão de começar, e se ele pode ser clicado
@@ -1079,6 +1097,38 @@ mod testes {
         assert!(estado.quer_so_a_lista());
         estado.sem_lista = true;
         assert!(!estado.quer_so_a_lista());
+    }
+
+    #[test]
+    fn o_grupo_fechado_avisa_que_o_pc_tem_outras_contas() {
+        let mut estado = Estado::default();
+        let detalhe = |estado: &Estado| {
+            let (texto, alerta) = detalhe_do_grupo(estado);
+            format!("{}{texto}", if alerta { "! " } else { "" })
+        };
+        estado.acrescentar("Projetos".into(), r"Q:\Projetos".into(), 6, Grupo::Encontrada, false);
+        assert_eq!(detalhe(&estado), "Clique para ver: Projetos");
+        estado.outras_contas = vec!["Maria".into()];
+        assert_eq!(detalhe(&estado), "! Este PC tem outro usuário: Maria");
+        estado.outras_contas.push("João".into());
+        assert_eq!(detalhe(&estado), "! Este PC tem outros usuários: Maria, João");
+        // Quem marcou uma já abriu o grupo e viu o aviso de cada conta
+        estado.pastas[0].marcada = true;
+        assert_eq!(detalhe(&estado), "1 marcada de 1");
+        estado.grupo_aberto = true;
+        assert_eq!(detalhe(&estado), "Marque as que quiser salvar");
+        // Só outras contas, sem nenhuma pasta para marcar
+        estado.pastas.clear();
+        assert_eq!(detalhe(&estado), "Nenhuma pasta para marcar aqui");
+    }
+
+    #[test]
+    fn as_seis_do_windows_nao_se_repetem_no_grupo() {
+        let mut estado = Estado::default();
+        estado.acrescentar("Documentos".into(), r"Q:\Ana\Documents".into(), 1, Grupo::Padrao, true);
+        estado.por_encontradas(vec![r"Q:\Ana\documents".into(), r"Q:\Ana\Projetos".into()]);
+        let lista: Vec<_> = estado.pastas.iter().map(|p| (p.nome.as_str(), p.marcada)).collect();
+        assert_eq!(lista, [("Documentos", true), ("Projetos", false)]);
     }
 
     /// Uma pasta de 100 bytes marcada, já medida, e um disco de destino escolhido
