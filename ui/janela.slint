@@ -883,11 +883,14 @@ component Escolha inherits Rectangle {
 
 component ListaDeArquivos inherits Painel {
     in property <[LinhaArquivo]> arquivos;
+    in property <bool> com-pasta; // mostra também em que pasta cada um está
     clip: true;
     for arquivo[i] in root.arquivos: Rectangle {
         height: 32px;
         visible: (i + 1) * 32px <= root.height - 8px; // nada de linha cortada no fim
         HorizontalLayout {
+            x: 0;
+            width: parent.width;
             padding-left: 14px;
             padding-right: 14px;
             spacing: 12px;
@@ -904,15 +907,26 @@ component ListaDeArquivos inherits Painel {
                 }
             }
             Text {
-                horizontal-stretch: 1;
-                min-width: 120px;
+                horizontal-stretch: root.com-pasta ? 0 : 1;
+                min-width: root.com-pasta ? root.width * 38% : 120px;
+                max-width: root.com-pasta ? root.width * 38% : root.width;
                 text: arquivo.nome;
                 vertical-alignment: center;
                 font-size: 15px;
                 color: arquivo.situacao == SituacaoDoArquivo.pronto ? Cores.apagado : Cores.texto;
                 overflow: elide;
             }
+            if root.com-pasta: Text {
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                text: arquivo.pasta;
+                vertical-alignment: center;
+                font-size: 14px;
+                color: Cores.apagado;
+                overflow: elide;
+            }
             Text {
+                min-width: root.com-pasta ? Math.min(self.preferred-width, root.width * 55%) : 0px;
                 text: arquivo.detalhe;
                 vertical-alignment: center;
                 horizontal-alignment: right;
@@ -926,6 +940,7 @@ component ListaDeArquivos inherits Painel {
 
 // Tela 2: copiando e conferindo
 component Andamento inherits VerticalLayout {
+    in property <bool> larga;
     in property <string> titulo;
     in property <float> fracao;
     in property <string> falta;
@@ -990,10 +1005,25 @@ component Andamento inherits VerticalLayout {
         }
     }
     Rectangle { height: 20px; }
-    Painel {
+    if root.larga: Titulo { text: "Pastas"; }
+    if root.larga: Rectangle { height: 10px; }
+    // Na janela larga, cada pasta é um cartão, três por linha: sobra altura para os arquivos
+    Rectangle {
+        height: root.larga ? Math.ceil(root.pastas.length / 3) * 62px - 10px : root.pastas.length * 40px + 8px;
+        background: root.larga ? transparent : Cores.painel;
+        border-radius: 12px;
+        border-width: root.larga ? 0px : 1px;
+        border-color: Cores.linha;
         for pasta[i] in root.pastas: Rectangle {
-            height: 40px;
-            if i > 0: Rectangle {
+            x: root.larga ? Math.mod(i, 3) * (self.width + 10px) : 4px;
+            y: root.larga ? Math.floor(i / 3) * 62px : 4px + i * 40px;
+            width: root.larga ? (parent.width - 20px) / 3 : parent.width - 8px;
+            height: root.larga ? 52px : 40px;
+            background: root.larga ? Cores.painel : transparent;
+            border-radius: 12px;
+            border-width: root.larga ? 1px : 0px;
+            border-color: pasta.atual ? Cores.destaque : Cores.linha;
+            if i > 0 && !root.larga: Rectangle {
                 x: 14px;
                 y: 0;
                 width: parent.width - 28px;
@@ -1015,6 +1045,7 @@ component Andamento inherits VerticalLayout {
                     font-size: 16px;
                     font-weight: pasta.atual ? 600 : 400;
                     color: pasta.atual || pasta.feita ? Cores.texto : Cores.apagado;
+                    overflow: elide;
                 }
                 Text {
                     text: pasta.situacao;
@@ -1054,6 +1085,7 @@ component Andamento inherits VerticalLayout {
         min-height: 168px;
         preferred-height: 168px;
         arquivos: root.arquivos;
+        com-pasta: root.larga;
     }
 }
 
@@ -1313,26 +1345,34 @@ export component Janela inherits Window {
                     alternar-grupo => { root.alternar-grupo(); }
                     escolher-disco(i) => { root.escolher-disco(i); }
                 }
-                if root.trabalhando: Andamento {
-                    min-height: rolagem.visible-height - 40px;
-                    titulo: root.titulo;
-                    fracao: root.fracao;
-                    falta: root.falta;
-                    detalhe: root.detalhe;
-                    pastas: root.andamento;
-                    arquivos: root.arquivos;
-                    arquivos-titulo: root.arquivos-titulo;
-                    arquivos-prontos: root.arquivos-prontos;
-                    arquivos-falhas: root.arquivos-falhas;
+                // Estas duas telas têm pelo menos a altura da janela: o retângulo é só uma escora
+                if root.trabalhando: HorizontalLayout {
+                    Rectangle { width: 0; min-height: rolagem.visible-height - 40px; }
+                    Andamento {
+                        larga: root.larga;
+                        titulo: root.titulo;
+                        fracao: root.fracao;
+                        falta: root.falta;
+                        detalhe: root.detalhe;
+                        pastas: root.andamento;
+                        arquivos: root.arquivos;
+                        arquivos-titulo: root.arquivos-titulo;
+                        arquivos-prontos: root.arquivos-prontos;
+                        arquivos-falhas: root.arquivos-falhas;
+                    }
                 }
-                if root.fase == Fase.fim: Resultado {
-                    titulo: root.titulo;
-                    resumo: root.detalhe;
-                    sucesso: root.sucesso;
-                    avisos: root.avisos;
-                    bom-saber: root.bom-saber;
-                    falhas: root.falhas;
-                    mais-falhas: root.mais-falhas;
+                if root.fase == Fase.fim: HorizontalLayout {
+                    Rectangle { width: 0; min-height: rolagem.visible-height - 40px; }
+                    Resultado {
+                        alignment: root.larga ? center : start;
+                        titulo: root.titulo;
+                        resumo: root.detalhe;
+                        sucesso: root.sucesso;
+                        avisos: root.avisos;
+                        bom-saber: root.bom-saber;
+                        falhas: root.falhas;
+                        mais-falhas: root.mais-falhas;
+                    }
                 }
             }
         }

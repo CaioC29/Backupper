@@ -1006,7 +1006,8 @@ fn tela_do_fim(estado: &Estado, r: &Resultado) -> TelaDoFim {
     }
     if falhas > 0 {
         let titulo = quantos(falhas, "item falhou", "itens falharam");
-        avisos.push(recado(IconeDeRecado::Atencao, titulo, "Veja quais são antes de formatar o PC."));
+        let quais = if falhas == 1 { "qual é" } else { "quais são" };
+        avisos.push(recado(IconeDeRecado::Atencao, titulo, format!("Veja {quais} antes de formatar o PC.")));
     }
 
     let mut bom_saber = Vec::new();
@@ -1397,7 +1398,9 @@ mod testes {
         ] {
             let mut r = resultado(fim);
             r.falhas.push(falha());
-            assert_eq!(titulos(&tela(&r).avisos).last(), Some(&"1 item falhou"));
+            let avisos = tela(&r).avisos;
+            assert_eq!(titulos(&avisos).last(), Some(&"1 item falhou"));
+            assert_eq!(avisos.last().unwrap().detalhe, "Veja qual é antes de formatar o PC.");
             r.falhas.push(falha());
             let avisos = tela(&r).avisos;
             assert_eq!(titulos(&avisos).last(), Some(&"2 itens falharam"));
