@@ -740,6 +740,7 @@ fn mostrar_escolha(janela: &Janela, estado: &Estado) {
         nome: format!("{} ({}:)", d.nome, d.letra).into(),
         detalhe: match d.risco {
             Risco::Nenhum => format!("{} livres de {}", tamanho(d.livre), tamanho(d.total)),
+            Risco::Desconhecido => format!("{} livres. Pode estar no disco do Windows", tamanho(d.livre)),
             Risco::MesmoDisco => format!("{} livres. É o mesmo disco do Windows", tamanho(d.livre)),
             Risco::DiscoDoWindows => "É o disco do Windows: o backup some se você formatar".into(),
         }
@@ -797,6 +798,16 @@ struct AvisoDaEscolha {
     pode_comecar: bool,
 }
 
+/// O aviso ao lado do botão. None, se o disco for seguro.
+fn risco_em_poucas_palavras(risco: Risco) -> Option<&'static str> {
+    match risco {
+        Risco::Nenhum => None,
+        Risco::Desconhecido => Some("Pode estar no disco do Windows. Prefira outro"),
+        Risco::MesmoDisco => Some("Mesmo disco do Windows: pode sumir se você formatar"),
+        Risco::DiscoDoWindows => Some("Disco do Windows: o backup some se você formatar"),
+    }
+}
+
 fn aviso_da_escolha(estado: &Estado) -> AvisoDaEscolha {
     let marcadas: Vec<&Pasta> = estado.a_copiar().into_iter().map(|(_, p)| p).collect();
     let total: u64 = marcadas.iter().map(|p| p.medida.bytes).sum();
@@ -819,11 +830,7 @@ fn aviso_da_escolha(estado: &Estado) -> AvisoDaEscolha {
         Some(d) if so_a_lista => {
             alerta = true;
             pode_comecar = matches!(estado.so_a_lista, SoALista::Nao);
-            if d.risco == Risco::MesmoDisco {
-                "Mesmo disco do Windows: pode sumir se você formatar".into()
-            } else {
-                "Nenhuma pasta será copiada".into()
-            }
+            risco_em_poucas_palavras(d.risco).unwrap_or("Nenhuma pasta será copiada").into()
         }
         Some(d) if total > d.livre => {
             alerta = true;
@@ -833,13 +840,12 @@ fn aviso_da_escolha(estado: &Estado) -> AvisoDaEscolha {
         Some(d) => {
             pode_comecar = true;
             alerta = true;
-            match d.risco {
-                Risco::DiscoDoWindows => "Disco do Windows: o backup some se você formatar".into(),
-                Risco::MesmoDisco => "Mesmo disco do Windows: pode sumir se você formatar".into(),
-                Risco::Nenhum if d.fat32 && maior > copia::LIMITE_FAT32 => {
+            match risco_em_poucas_palavras(d.risco) {
+                Some(aviso) => aviso.into(),
+                None if d.fat32 && maior > copia::LIMITE_FAT32 => {
                     format!("{}: usa FAT32, e arquivos de mais de 4 GB ficarão de fora", d.letra)
                 }
-                Risco::Nenhum => {
+                None => {
                     alerta = false;
                     format!("Cabe em {}:, com {} de sobra", d.letra, tamanho(d.livre - total))
                 }
@@ -1018,6 +1024,7 @@ fn mostrar_resultado(janela: &Janela, estado: &Estado, r: &Resultado) {
 fn aviso_de_risco(risco: Risco) -> &'static str {
     match risco {
         Risco::Nenhum => "",
+        Risco::Desconhecido => " Atenção: pode estar no disco do Windows. Copie para outro disco antes de formatar.",
         Risco::MesmoDisco => " Atenção: está no mesmo disco do Windows. Copie para outro disco antes de formatar.",
         Risco::DiscoDoWindows => " Atenção: está no disco do Windows. Copie para outro disco antes de formatar.",
     }
@@ -1175,6 +1182,7 @@ mod testes {
         for (risco, texto) in [
             (Risco::DiscoDoWindows, "Disco do Windows: o backup some se você formatar"),
             (Risco::MesmoDisco, "Mesmo disco do Windows: pode sumir se você formatar"),
+            (Risco::Desconhecido, "Pode estar no disco do Windows. Prefira outro"),
         ] {
             let aviso = aviso(risco);
             assert_eq!((aviso.texto.as_str(), aviso.alerta, aviso.pode_comecar), (texto, true, true));
@@ -1201,6 +1209,7 @@ mod testes {
         // O Windows só deixa criar pastas direto em C:\, e a lista é um arquivo solto
         assert_eq!(aviso(Risco::DiscoDoWindows), ("O Windows não deixa salvar a lista aqui".into(), false));
         assert_eq!(aviso(Risco::MesmoDisco), ("Mesmo disco do Windows: pode sumir se você formatar".into(), true));
+        assert_eq!(aviso(Risco::Desconhecido), ("Pode estar no disco do Windows. Prefira outro".into(), true));
         assert_eq!(aviso(Risco::Nenhum), ("Nenhuma pasta será copiada".into(), true));
     }
 
@@ -1252,7 +1261,7 @@ mod testes {
     #[test]
     fn a_tela_final_lembra_do_risco() {
         assert_eq!(aviso_de_risco(Risco::Nenhum), "");
-        for risco in [Risco::DiscoDoWindows, Risco::MesmoDisco] {
+        for risco in [Risco::DiscoDoWindows, Risco::MesmoDisco, Risco::Desconhecido] {
             assert!(aviso_de_risco(risco).contains("outro disco antes de formatar"), "{risco:?}");
         }
     }

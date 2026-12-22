@@ -75,13 +75,15 @@ fn caminho(id: &GUID) -> Option<PathBuf> {
 /// O caminho escrito de um jeito que faz o Windows aceitar cada nome como ele é. Sem isso,
 /// ele ignora um ponto ou espaço no fim: ao pedir "nota.", viria "nota", que é outro arquivo.
 pub fn exato(caminho: &Path) -> PathBuf {
-    let no_disco = matches!(caminho.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)));
-    if !no_disco {
-        return caminho.into(); // pasta da rede: fica como está
-    }
-    let mut exato = OsString::from(r"\\?\");
-    exato.push(caminho.components().collect::<PathBuf>());
-    exato.into()
+    let Some(Component::Prefix(prefixo)) = caminho.components().next() else { return caminho.into() };
+    let (inicio, pular) = match prefixo.kind() {
+        Prefix::Disk(_) => (r"\\?\", 0),
+        Prefix::UNC(..) => (r"\\?\UNC\", 2), // pasta da rede: entra no lugar do "\\" do começo
+        _ => return caminho.into(),           // já está exato
+    };
+    let limpo: PathBuf = caminho.components().collect();
+    let exato: Vec<u16> = inicio.encode_utf16().chain(limpo.as_os_str().encode_wide().skip(pular)).collect();
+    OsString::from_wide(&exato).into()
 }
 
 /// O que `percorrer` encontra pelo caminho.
@@ -214,20 +216,28 @@ fn na_raiz(raiz: &Path) -> Vec<PathBuf> {
 }
 
 /// As pastas soltas dentro da pasta da pessoa, como C:\Users\Ana\Projetos. As que começam com
-/// ponto são configurações de programas, e o que está no OneDrive continua na nuvem.
+/// ponto são configurações de programas. A do OneDrive aparece porque, se ele tiver parado de
+/// sincronizar, há arquivos nela que só existem neste PC.
 fn soltas(pessoa: &Path) -> Vec<PathBuf> {
     const IGNORAR: [&str; 6] =
         ["links", "favorites", "searches", "crossdevice", "intelgraphicsprofiles", "microsoftedgebackups"];
-    com_algo(a_vista(pessoa, |nome| !nome.starts_with(['.', '$']) && !nome.starts_with("onedrive") && !IGNORAR.contains(&nome)))
+    com_algo(a_vista(pessoa, |nome| !nome.starts_with(['.', '$']) && !IGNORAR.contains(&nome)))
 }
 
 /// A Pasta Pública, que as contas do PC usam para trocar arquivos. Só se houver algo nela.
+/// A Área de Trabalho dela fica oculta, mas o que está lá aparece na de todas as contas.
 fn publica(pessoa: &Path) -> Option<PathBuf> {
     let pasta = pessoa.with_file_name("Public");
     let arquivo_solto = |item: DirEntry| {
         item.metadata().is_ok_and(|d| d.is_file() && d.file_attributes() & (OCULTO | SISTEMA) == 0)
     };
+    let de_programa = |item: &DirEntry| {
+        let nome = item.file_name().to_string_lossy().to_lowercase();
+        nome.ends_with(".lnk") || nome.ends_with(".url")
+    };
+    let mut na_area_de_trabalho = fs::read_dir(pasta.join("Desktop")).into_iter().flatten().flatten();
     let em_uso = fs::read_dir(&pasta).ok()?.flatten().any(arquivo_solto)
+        || na_area_de_trabalho.any(|item| !de_programa(&item) && conta_como_algo(&item))
         || !com_algo(a_vista(&pasta, |nome| nome != "xboxgamingapp")).is_empty();
     em_uso.then_some(pasta)
 }
@@ -266,12 +276,20 @@ fn a_vista(pasta: &Path, serve: impl Fn(&str) -> bool) -> Vec<PathBuf> {
     achadas
 }
 
-/// Tira as vazias. O que o próprio Windows põe nelas, como o desktop.ini, não conta.
+/// Tira as vazias.
 fn com_algo(mut pastas: Vec<PathBuf>) -> Vec<PathBuf> {
     pastas.retain(|pasta| {
-        fs::read_dir(pasta).is_ok_and(|itens| itens.flatten().any(|i| i.metadata().is_ok_and(|d| !do_windows(&d))))
+        fs::read_dir(exato(pasta)).is_ok_and(|itens| itens.flatten().any(|item| conta_como_algo(&item)))
     });
     pastas
+}
+
+/// O que o próprio Windows põe nas pastas não conta. É pelo nome, e não por estar escondido:
+/// alguns vírus de pendrive escondem os arquivos da pessoa do mesmo jeito.
+fn conta_como_algo(item: &DirEntry) -> bool {
+    let nome = item.file_name().to_string_lossy().to_lowercase();
+    !["desktop.ini", "thumbs.db"].contains(&nome.as_str())
+        && item.metadata().is_ok_and(|d| !(d.is_symlink() && do_windows(&d)))
 }
 
 /// Ex.: "C:\"
@@ -314,7 +332,7 @@ pub fn vai_junto_com(i: usize, lista: &[(&Path, bool)]) -> Option<usize> {
 
 /// O caminho numa forma que dá para comparar: sem atalhos e sem diferença de maiúsculas.
 pub fn chave(caminho: &Path) -> PathBuf {
-    let real = fs::canonicalize(caminho).unwrap_or_else(|_| caminho.to_path_buf());
+    let real = fs::canonicalize(exato(caminho)).unwrap_or_else(|_| caminho.to_path_buf());
     let texto = real.to_string_lossy().to_lowercase();
     PathBuf::from(texto.strip_prefix(r"\\?\").map(String::from).unwrap_or(texto))
 }
@@ -371,6 +389,17 @@ mod testes {
         assert_eq!(nome_livre(Path::new(r"D:\trabalho"), &usados), "trabalho (3)");
     }
 
+    #[test]
+    fn o_caminho_exato_vale_no_disco_e_na_rede() {
+        let exato = |caminho: &str| exato(Path::new(caminho)).to_string_lossy().into_owned();
+        assert_eq!(exato(r"C:\"), r"\\?\C:\");
+        assert_eq!(exato(r"C:\Ana/nota."), r"\\?\C:\Ana\nota.");
+        assert_eq!(exato(r"\\servidor\ana\nota."), r"\\?\UNC\servidor\ana\nota.");
+        for ja_exato in [r"\\?\C:\nota.", r"\\?\UNC\servidor\ana\nota."] {
+            assert_eq!(exato(ja_exato), ja_exato);
+        }
+    }
+
     /// Uma pasta `Users` temporária, apagada no fim, com o que cada teste pedir
     struct Usuarios(PathBuf);
     impl Usuarios {
@@ -410,8 +439,25 @@ mod testes {
         u.esconder("Ana/AppData");
         u.marcar_do_windows("Ana/Contacts/desktop.ini");
         let achadas: Vec<String> = soltas(&u.0.join("Ana")).iter().map(|p| nome_de(p)).collect();
-        assert_eq!(achadas, ["Projetos", "Saved Games"]);
+        // O OneDrive aparece: se ele parou de sincronizar, há arquivos que só existem no PC
+        assert_eq!(achadas, ["OneDrive", "OneDrive - Empresa", "Projetos", "Saved Games"]);
         assert!(soltas(&u.0.join("não existe")).is_empty());
+    }
+
+    #[test]
+    fn mostra_pastas_com_ponto_no_fim_ou_com_tudo_escondido() {
+        let u = Usuarios::novo("raras", &["Ana/Fotos/foto.jpg", "Ana/Só miniaturas/Thumbs.db", "Ana/Projetos/a.txt"]);
+        u.marcar_do_windows("Ana/Fotos/foto.jpg"); // como fazem alguns vírus de pendrive
+        u.marcar_do_windows("Ana/Só miniaturas/Thumbs.db");
+        let com_ponto = u.0.join("Ana/Projetos.");
+        fs::create_dir(exato(&com_ponto)).unwrap();
+        fs::write(exato(&com_ponto.join("b.txt")), "x").unwrap();
+        let achadas = soltas(&u.0.join("Ana"));
+        assert_eq!(achadas.iter().map(|p| nome_de(p)).collect::<Vec<_>>(), ["Fotos", "Projetos", "Projetos."]);
+        // Não são a mesma pasta: as duas podem ficar na lista
+        assert_ne!(chave(&achadas[1]), chave(&achadas[2]));
+        fs::remove_file(exato(&com_ponto.join("b.txt"))).unwrap();
+        assert_eq!(soltas(&u.0.join("Ana")).len(), 2);
     }
 
     #[test]
@@ -429,6 +475,11 @@ mod testes {
         assert_eq!(publica(&ana), Some(u.0.join("Public")));
         fs::remove_file(u.0.join("Public/Documents/receita.txt")).unwrap();
         fs::write(u.0.join("Public/foto.jpg"), "x").unwrap(); // solto, fora de qualquer pasta
+        assert_eq!(publica(&ana), Some(u.0.join("Public")));
+        fs::remove_file(u.0.join("Public/foto.jpg")).unwrap();
+        assert_eq!(publica(&ana), None);
+        // Aparece na Área de Trabalho de todas as contas, mas fica aqui
+        fs::write(u.0.join("Public/Desktop/Planilha.xlsx"), "x").unwrap();
         assert_eq!(publica(&ana), Some(u.0.join("Public")));
         assert_eq!(publica(Path::new("")), None);
     }

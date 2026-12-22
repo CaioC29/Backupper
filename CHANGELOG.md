@@ -10,8 +10,8 @@ texto da seção para a página da Release. Escreva para quem usa o programa.
 
 ### Melhorias
 
-- **Aviso de disco errado:** o programa não escolhe mais sozinho o disco do Windows, porque o backup sumiria ao formatar. Ele também percebe quando outra letra, como `D:`, é só uma divisão do mesmo disco. Você ainda pode escolher um desses, mas o aviso aparece ao lado do botão e na tela final. A exceção é a lista de programas sozinha: o Windows não deixa salvá-la direto no `C:`, então o botão fica desligado.
-- **Mais pastas esquecidas:** o grupo "Outras pastas deste PC" agora mostra também as que estão soltas na sua pasta de usuário, como `Projetos` ou `Saved Games`, e a Pasta Pública, se houver algo nela, além das de `C:\`.
+- **Aviso de disco errado:** o programa não escolhe mais sozinho o disco do Windows, porque o backup sumiria ao formatar. Ele também percebe quando outra letra, como `D:`, é só uma divisão do mesmo disco, ou quando não dá para saber onde o disco fica. Você ainda pode escolher um desses, mas o aviso aparece ao lado do botão e na tela final. A exceção é a lista de programas sozinha: o Windows não deixa salvá-la direto no `C:`, então o botão fica desligado.
+- **Mais pastas esquecidas:** o grupo "Outras pastas deste PC" agora mostra também as que estão soltas na sua pasta de usuário, como `Projetos` ou `Saved Games`, e a Pasta Pública, se houver algo nela, além das de `C:\`. A do OneDrive também aparece, porque pode ter arquivos que ainda não foram para a nuvem.
 - **Outras contas do PC:** se mais alguém usa o PC, o programa avisa e mostra o nome. Para salvar as pastas dessa pessoa, entre na conta dela e abra o Backupper lá.
 - **O relatório diz o que ficou de fora:** agora ele traz os nomes dos arquivos que estão só no OneDrive e dos atalhos que levam a outras pastas, com o lugar para onde cada um leva. A tela final também avisa quando houver um atalho desses.
 - **Lembrete de remover com segurança:** aparece também para HD externo e quando a conferência é pulada.

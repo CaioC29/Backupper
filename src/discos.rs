@@ -8,7 +8,10 @@ use std::{
 };
 
 use windows_sys::Win32::{
-    Storage::FileSystem::{BusTypeUsb, GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW},
+    Storage::FileSystem::{
+        BusTypeFileBackedVirtual, BusTypeUsb, GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives,
+        GetVolumeInformationW,
+    },
     System::{
         Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetErrorMode},
         IO::DeviceIoControl,
@@ -30,6 +33,8 @@ const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x56_0000;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Risco {
     Nenhum,
+    /// Não dá para saber onde ele fica: pode ser só um apelido para uma pasta do C:
+    Desconhecido,
     /// É uma divisão do mesmo disco físico do Windows: some se o disco inteiro for apagado
     MesmoDisco,
     /// É o disco onde o Windows está instalado: some com certeza
@@ -106,11 +111,13 @@ fn ler(letra: char) -> Option<Disco> {
         nome = if tipo == REMOVIVEL { "Pendrive" } else { "Disco local" }.into();
     }
 
+    // Para o Windows, um HD externo é fixo
+    let removivel = tipo == REMOVIVEL || ligacao(letra) == Some(BusTypeUsb);
     Some(Disco {
         letra, nome, livre, total,
-        removivel: tipo == REMOVIVEL || por_usb(letra), // para o Windows, um HD externo é fixo
+        removivel,
         fat32: texto(&formato).starts_with("FAT"),
-        risco: risco(letra, letra_do_windows(), discos_fisicos),
+        risco: risco(letra, letra_do_windows(), removivel, discos_fisicos),
     })
 }
 
@@ -118,18 +125,29 @@ fn letra_do_windows() -> char {
     env::var("SystemDrive").ok().and_then(|disco| disco.chars().next()).unwrap_or('C')
 }
 
-/// `fisicos` diz em quais discos físicos uma letra está. Vazio, se não der para saber.
-fn risco(letra: char, do_windows: char, fisicos: impl Fn(char) -> Vec<u32>) -> Risco {
+/// `fisicos` diz em quais discos físicos uma letra está. Vazio, se não der para saber: aí, só
+/// um disco removível é seguro, porque com certeza fica fora do PC.
+fn risco(letra: char, do_windows: char, removivel: bool, fisicos: impl Fn(char) -> Vec<u32>) -> Risco {
     if letra == do_windows {
         return Risco::DiscoDoWindows;
     }
-    let os_do_windows = fisicos(do_windows);
-    if fisicos(letra).iter().any(|disco| os_do_windows.contains(disco)) { Risco::MesmoDisco } else { Risco::Nenhum }
+    let (os_da_letra, os_do_windows) = (fisicos(letra), fisicos(do_windows));
+    if os_da_letra.iter().any(|disco| os_do_windows.contains(disco)) {
+        Risco::MesmoDisco
+    } else if !removivel && (os_da_letra.is_empty() || os_do_windows.is_empty()) {
+        Risco::Desconhecido
+    } else {
+        Risco::Nenhum
+    }
 }
 
 /// O número de cada disco físico em que a letra está: quase sempre um só. Vazio, se o
 /// Windows não disser.
 fn discos_fisicos(letra: char) -> Vec<u32> {
+    // Um disco virtual é um arquivo, que pode muito bem estar no C:
+    if ligacao(letra) == Some(BusTypeFileBackedVirtual) {
+        return vec![];
+    }
     let Some(resposta) = perguntar(letra, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, &()) else { return vec![] };
     let volume = resposta.as_ptr() as *const VOLUME_DISK_EXTENTS;
     unsafe {
@@ -139,12 +157,13 @@ fn discos_fisicos(letra: char) -> Vec<u32> {
     }
 }
 
-fn por_usb(letra: char) -> bool {
+/// Como o disco está ligado ao PC: por USB, por exemplo.
+fn ligacao(letra: char) -> Option<i32> {
     let pergunta = STORAGE_PROPERTY_QUERY {
         PropertyId: StorageDeviceProperty, QueryType: PropertyStandardQuery, AdditionalParameters: [0],
     };
     perguntar(letra, IOCTL_STORAGE_QUERY_PROPERTY, &pergunta)
-        .is_some_and(|resposta| unsafe { (*(resposta.as_ptr() as *const STORAGE_DEVICE_DESCRIPTOR)).BusType } == BusTypeUsb)
+        .map(|resposta| unsafe { (*(resposta.as_ptr() as *const STORAGE_DEVICE_DESCRIPTOR)).BusType })
 }
 
 /// Faz uma pergunta ao Windows sobre o disco. Não lê nem grava nada nele. A resposta vem em
@@ -191,7 +210,7 @@ mod testes {
         let windows = || disco('C', Risco::DiscoDoWindows, false, 900);
         let divisao = || disco('D', Risco::MesmoDisco, false, 800);
         assert_eq!(sugerir(&[windows()]), None);
-        assert_eq!(sugerir(&[windows(), divisao()]), None);
+        assert_eq!(sugerir(&[windows(), divisao(), disco('S', Risco::Desconhecido, false, 900)]), None);
         assert_eq!(sugerir(&[windows(), divisao(), disco('E', Risco::Nenhum, false, 10)]), Some('E'));
     }
 
@@ -206,19 +225,21 @@ mod testes {
 
     #[test]
     fn percebe_uma_divisao_do_disco_do_windows() {
-        // C: e D: no disco 0, E: no 1, F: espalhado pelos dois; de G: não dá para saber
+        // C: e D: no disco 0, E: no 1, F: espalhado pelos dois; de G: e H: não dá para saber
         let fisicos = |letra| match letra {
             'C' | 'D' => vec![0],
             'E' => vec![1],
             'F' => vec![1, 0],
             _ => vec![],
         };
-        let risco = |letra| risco(letra, 'C', fisicos);
+        let removivel = |letra| letra == 'H';
+        let risco = |letra| risco(letra, 'C', removivel(letra), fisicos);
         assert_eq!(risco('C'), Risco::DiscoDoWindows);
         assert_eq!(risco('D'), Risco::MesmoDisco);
         assert_eq!(risco('E'), Risco::Nenhum);
         assert_eq!(risco('F'), Risco::MesmoDisco);
-        assert_eq!(risco('G'), Risco::Nenhum);
+        assert_eq!(risco('G'), Risco::Desconhecido);
+        assert_eq!(risco('H'), Risco::Nenhum); // mas H: é um pendrive: fica fora do PC
     }
 
     #[test]
