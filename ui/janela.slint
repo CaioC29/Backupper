@@ -36,6 +36,7 @@ export enum SituacaoDoArquivo { andando, pronto, falhou }
 
 export struct LinhaArquivo {
     nome: string,
+    pasta: string,
     detalhe: string,
     situacao: SituacaoDoArquivo,
 }
@@ -828,8 +829,8 @@ component ListaDeArquivos inherits Painel {
     in property <[LinhaArquivo]> arquivos;
     clip: true;
     for arquivo[i] in root.arquivos: Rectangle {
-        height: 30px;
-        visible: (i + 1) * 30px <= root.height - 8px; // nada de linha cortada no fim
+        height: 32px;
+        visible: (i + 1) * 32px <= root.height - 8px; // nada de linha cortada no fim
         HorizontalLayout {
             padding-left: 14px;
             padding-right: 14px;
@@ -851,7 +852,7 @@ component ListaDeArquivos inherits Painel {
                 min-width: 120px;
                 text: arquivo.nome;
                 vertical-alignment: center;
-                font-size: 13px;
+                font-size: 15px;
                 color: arquivo.situacao == SituacaoDoArquivo.pronto ? Cores.apagado : Cores.texto;
                 overflow: elide;
             }
@@ -859,7 +860,7 @@ component ListaDeArquivos inherits Painel {
                 text: arquivo.detalhe;
                 vertical-alignment: center;
                 horizontal-alignment: right;
-                font-size: 12px;
+                font-size: 14px;
                 color: arquivo.situacao == SituacaoDoArquivo.falhou ? Cores.alerta : Cores.apagado;
                 overflow: elide;
             }
@@ -871,29 +872,27 @@ component ListaDeArquivos inherits Painel {
 component Andamento inherits VerticalLayout {
     in property <string> titulo;
     in property <float> fracao;
+    in property <string> falta;
     in property <string> detalhe;
     in property <[LinhaAndamento]> pastas;
     in property <[LinhaArquivo]> arquivos;
     in property <string> arquivos-titulo;
     in property <string> arquivos-prontos;
     in property <string> arquivos-falhas;
-    in property <length> altura-visivel;
-    // A lista de arquivos ocupa o que sobra da janela, com pelo menos 5 linhas
-    property <length> altura-da-lista: Math.max(158px, root.altura-visivel - 211px - root.pastas.length * 44px);
 
     HorizontalLayout {
         spacing: 12px;
         Text {
             horizontal-stretch: 1;
             text: root.titulo;
-            font-size: 22px;
+            font-size: 26px;
             font-weight: 600;
             color: Cores.texto;
             overflow: elide;
         }
         Text {
             text: Math.floor(root.fracao * 100) + "%";
-            font-size: 22px;
+            font-size: 26px;
             font-weight: 600;
             color: Cores.texto;
         }
@@ -904,27 +903,40 @@ component Andamento inherits VerticalLayout {
         accessible-label: root.titulo;
         accessible-value: root.fracao * 100;
         accessible-value-maximum: 100;
-        height: 8px;
-        border-radius: 4px;
+        height: 10px;
+        border-radius: 5px;
         background: Cores.linha;
         if root.fracao > 0: Rectangle {
             x: 0;
-            width: Math.max(8px, parent.width * Math.min(1, root.fracao));
-            border-radius: 4px;
+            width: Math.max(10px, parent.width * Math.min(1, root.fracao));
+            border-radius: 5px;
             background: Cores.destaque;
         }
     }
     Rectangle { height: 12px; }
-    Text {
-        text: root.detalhe;
-        font-size: 14px;
-        color: Cores.texto;
-        overflow: elide;
+    HorizontalLayout {
+        spacing: 12px;
+        Text {
+            text: root.falta;
+            vertical-alignment: center;
+            font-size: 18px;
+            font-weight: 600;
+            color: Cores.texto;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.detalhe;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            font-size: 15px;
+            color: Cores.apagado;
+            overflow: elide;
+        }
     }
     Rectangle { height: 20px; }
     Painel {
         for pasta[i] in root.pastas: Rectangle {
-            height: 44px;
+            height: 40px;
             if i > 0: Rectangle {
                 x: 14px;
                 y: 0;
@@ -944,14 +956,14 @@ component Andamento inherits VerticalLayout {
                     horizontal-stretch: 1;
                     text: pasta.nome;
                     vertical-alignment: center;
-                    font-size: 14px;
+                    font-size: 16px;
                     font-weight: pasta.atual ? 600 : 400;
                     color: pasta.atual || pasta.feita ? Cores.texto : Cores.apagado;
                 }
                 Text {
                     text: pasta.situacao;
                     vertical-alignment: center;
-                    font-size: 14px;
+                    font-size: 16px;
                     font-weight: pasta.atual ? 600 : 400;
                     color: pasta.atual ? Cores.texto : Cores.apagado;
                 }
@@ -968,20 +980,23 @@ component Andamento inherits VerticalLayout {
         if root.arquivos-falhas != "": Text {
             text: root.arquivos-falhas;
             vertical-alignment: center;
-            font-size: 13px;
+            font-size: 15px;
             font-weight: 600;
             color: Cores.alerta;
         }
         Text {
             text: root.arquivos-prontos;
             vertical-alignment: center;
-            font-size: 13px;
+            font-size: 15px;
             color: Cores.apagado;
         }
     }
     Rectangle { height: 10px; }
     ListaDeArquivos {
-        height: root.altura-da-lista;
+        // Ocupa o que sobra da janela, com pelo menos 5 linhas
+        vertical-stretch: 1;
+        min-height: 168px;
+        preferred-height: 168px;
         arquivos: root.arquivos;
     }
 }
@@ -1173,6 +1188,7 @@ export component Janela inherits Window {
 
     in-out property <Fase> fase;
     in property <string> titulo;
+    in property <string> falta;             // o tempo, durante a cópia
     in property <string> detalhe;
     in property <float> fracao;
     in property <[LinhaAndamento]> andamento;
@@ -1268,15 +1284,16 @@ export component Janela inherits Window {
                     escolher-disco(i) => { root.escolher-disco(i); }
                 }
                 if root.trabalhando: Andamento {
+                    min-height: rolagem.visible-height - 40px;
                     titulo: root.titulo;
                     fracao: root.fracao;
+                    falta: root.falta;
                     detalhe: root.detalhe;
                     pastas: root.andamento;
                     arquivos: root.arquivos;
                     arquivos-titulo: root.arquivos-titulo;
                     arquivos-prontos: root.arquivos-prontos;
                     arquivos-falhas: root.arquivos-falhas;
-                    altura-visivel: rolagem.visible-height;
                 }
                 if root.fase == Fase.fim: Resultado {
                     titulo: root.titulo;
