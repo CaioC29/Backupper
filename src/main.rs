@@ -1070,16 +1070,17 @@ fn mostrar_resultado(janela: &Janela, estado: &Estado, r: &Resultado) {
         .into(),
     });
     atualizar(&janela.get_falhas(), linhas.collect());
-    janela.set_mais_falhas(if falhas > MAXIMO_DE_FALHAS {
-        format!("E mais {}, no relatório dentro da pasta", falhas - MAXIMO_DE_FALHAS).into()
-    } else {
-        Default::default()
+    // Sem o disco, não há relatório nem pasta para abrir
+    let desconectado = matches!(r.fim, Fim::Desconectado(_));
+    janela.set_mais_falhas(match falhas.saturating_sub(MAXIMO_DE_FALHAS) {
+        0 => Default::default(),
+        n if desconectado => format!("E mais {n}").into(),
+        n => format!("E mais {n}, no relatório dentro da pasta").into(),
     });
 
     let nome = r.destino.as_ref().and_then(|d| d.file_name()).unwrap_or_default();
-    // Sem o disco, não há pasta para abrir
     janela.set_botao_abrir("Abrir pasta".into());
-    janela.set_tem_pasta(r.destino.is_some() && !matches!(r.fim, Fim::Desconectado(_)));
+    janela.set_tem_pasta(r.destino.is_some() && !desconectado);
     janela.set_resumo(if r.destino.is_some() { "Pasta do backup" } else { "Nada foi salvo" }.into());
     janela.set_aviso(nome.to_string_lossy().as_ref().into());
     janela.set_aviso_alerta(false);

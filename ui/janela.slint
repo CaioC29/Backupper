@@ -93,6 +93,16 @@ global Icones {
     ];
 }
 
+// Entre uma linha e outra de um painel
+component Divisoria inherits Rectangle {
+    y: 0;
+    height: 1px;
+    Rectangle {
+        width: parent.width - 28px;
+        background: Cores.linha;
+    }
+}
+
 // Uma linha clicável inteira, que também funciona com Tab e Espaço
 component Linha inherits Rectangle {
     in property <bool> divisoria;
@@ -122,13 +132,7 @@ component Linha inherits Rectangle {
             return reject;
         }
     }
-    if root.divisoria: Rectangle {
-        x: 14px;
-        y: 0;
-        width: parent.width - 28px;
-        height: 1px;
-        background: Cores.linha;
-    }
+    if root.divisoria: Divisoria { }
     HorizontalLayout {
         padding-left: 14px;
         padding-right: 14px;
@@ -926,7 +930,7 @@ component ListaDeArquivos inherits Painel {
                 overflow: elide;
             }
             Text {
-                min-width: root.com-pasta ? Math.min(self.preferred-width, root.width * 55%) : 0px;
+                min-width: root.com-pasta ? Math.min(self.preferred-width, root.width * 50%) : 0px;
                 text: arquivo.detalhe;
                 vertical-alignment: center;
                 horizontal-alignment: right;
@@ -1023,13 +1027,7 @@ component Andamento inherits VerticalLayout {
             border-radius: 12px;
             border-width: root.larga ? 1px : 0px;
             border-color: pasta.atual ? Cores.destaque : Cores.linha;
-            if i > 0 && !root.larga: Rectangle {
-                x: 14px;
-                y: 0;
-                width: parent.width - 28px;
-                height: 1px;
-                background: Cores.linha;
-            }
+            if i > 0 && !root.larga: Divisoria { }
             HorizontalLayout {
                 padding-left: 14px;
                 padding-right: 14px;
@@ -1084,6 +1082,7 @@ component Andamento inherits VerticalLayout {
         vertical-stretch: 1;
         min-height: 168px;
         preferred-height: 168px;
+        max-height: 100000px; // sem isto, com poucos arquivos ela não cresceria
         arquivos: root.arquivos;
         com-pasta: root.larga;
     }
@@ -1150,13 +1149,7 @@ component Resultado inherits VerticalLayout {
         Titulo { text: "O que falhou"; }
         Painel {
             for falha[i] in root.falhas: Rectangle {
-                if i > 0: Rectangle {
-                    x: 14px;
-                    y: 0;
-                    width: parent.width - 28px;
-                    height: 1px;
-                    background: Cores.linha;
-                }
+                if i > 0: Divisoria { }
                 VerticalLayout {
                     padding: 14px;
                     padding-top: 11px;
@@ -1188,13 +1181,7 @@ component Resultado inherits VerticalLayout {
         Titulo { text: "Bom saber"; }
         Painel {
             for recado[i] in root.bom-saber: Rectangle {
-                if i > 0: Rectangle {
-                    x: 14px;
-                    y: 0;
-                    width: parent.width - 28px;
-                    height: 1px;
-                    background: Cores.linha;
-                }
+                if i > 0: Divisoria { }
                 Recado {
                     icone: recado.icone == IconeDeRecado.tirar ? @image-url("icones/tirar.svg")
                         : recado.icone == IconeDeRecado.lista ? @image-url("icones/lista.svg")
@@ -1265,6 +1252,9 @@ export component Janela inherits Window {
     property <length> margem:
         Math.max(24px, (root.width - (root.larga && root.fase != Fase.fim ? 1112px : 640px)) / 2);
     property <bool> trabalhando: root.fase == Fase.copiando || root.fase == Fase.conferindo;
+
+    // Cada tela começa do alto, onde ficam o título e os avisos
+    changed fase => { rolagem.content-y = 0; }
 
     callback alternar-pasta(int);
     callback escolher-disco(int);
