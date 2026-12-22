@@ -197,6 +197,7 @@ component BotaoIcone inherits VerticalLayout {
 // O aviso de versão nova: uma faixa no topo da janela, clicável inteira
 component FaixaDeVersao inherits Rectangle {
     in property <string> versao;
+    in property <length> margem;
     callback clicado;
     accessible-role: button;
     accessible-label: "Nova versão disponível: " + root.versao + ". Baixar";
@@ -218,8 +219,8 @@ component FaixaDeVersao inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-left: 24px;
-        padding-right: 24px;
+        x: root.margem;
+        width: parent.width - 2 * root.margem;
         spacing: 12px;
         Text {
             horizontal-stretch: 1;
@@ -472,6 +473,7 @@ component LinhaDoNome inherits VerticalLayout {
     callback mudar(string);
 
     if !root.editando: Linha {
+        height: root.height;
         divisoria: true;
         accessible-role: button;
         accessible-label: root.titulo + ": " + root.pasta + ". Mudar";
@@ -500,7 +502,7 @@ component LinhaDoNome inherits VerticalLayout {
     }
     // O que fica em volta do campo mostra que só o meio do nome muda
     if root.editando: HorizontalLayout {
-        height: 48px;
+        height: root.height;
         padding-left: 14px;
         padding-right: 14px;
         spacing: 10px;
@@ -568,8 +570,10 @@ component LinhaDoNome inherits VerticalLayout {
     }
 }
 
-// Tela 1: escolher as pastas e o disco
-component Escolha inherits VerticalLayout {
+// Tela 1: escolher as pastas e o disco. Na janela larga, um ao lado do outro
+component Escolha inherits Rectangle {
+    in property <bool> larga;
+    in property <length> altura-visivel;
     in property <[LinhaPasta]> pastas;
     in property <[LinhaDisco]> discos;
     in property <bool> procurando-discos;
@@ -601,226 +605,264 @@ component Escolha inherits VerticalLayout {
     callback abrir-da-lista(int);
     callback escolher-disco(int);
 
-    HorizontalLayout {
-        Titulo {
-            horizontal-stretch: 1;
-            text: "O que salvar";
-        }
-        Text {
-            text: root.versao;
-            vertical-alignment: center;
-            font-size: 13px;
-            color: Cores.apagado;
-        }
-    }
-    Rectangle { height: 10px; }
-    Painel {
-        Linha {
-            height: 36px;
-            accessible-role: checkbox;
-            accessible-label: "Todas as pastas";
-            accessible-checkable: true;
-            accessible-checked: root.todas == Marca.cheia;
-            accessible-action-default => { root.alternar-todas(); }
-            acionada => { root.alternar-todas(); }
-            Caixinha { marca: root.todas; }
-            Text {
+    // As linhas crescem para encher a janela larga, iguais dos dois lados
+    property <int> quantas-linhas:
+        3 + root.pastas.length + (root.tem-grupo ? 1 : 0) + root.encontradas.length + root.outras-contas.length;
+    property <length> altura-da-linha: !root.larga ? 48px
+        : Math.clamp((root.altura-visivel - cabeca.preferred-height - 18px) / root.quantas-linhas, 48px, 84px);
+    property <length> coluna: root.larga ? (root.width - 32px) / 2 : root.width;
+
+    height: root.larga ? Math.max(root.altura-visivel, guardar.preferred-height)
+        : salvar.preferred-height + 20px + guardar.preferred-height;
+
+    salvar := VerticalLayout {
+        x: 0;
+        y: 0;
+        width: root.coluna;
+        height: root.larga ? root.height : self.preferred-height;
+        cabeca := HorizontalLayout {
+            Titulo {
                 horizontal-stretch: 1;
-                text: "Todas as pastas";
+                text: "O que salvar";
+            }
+            Text {
+                text: root.versao;
                 vertical-alignment: center;
-                font-size: 16px;
+                font-size: 13px;
                 color: Cores.apagado;
             }
         }
-        for pasta in root.pastas: LinhaDePasta {
-            pasta: pasta;
-            guardar-lugar: root.tem-adicionadas;
-            alternar => { root.alternar-pasta(pasta.id); }
-            tirar => { root.tirar-pasta(pasta.id); }
-            abrir => { root.abrir-da-lista(pasta.id); }
-        }
-        if root.tem-grupo: Linha {
-            divisoria: true;
-            accessible-role: button;
-            accessible-label: "Outras pastas deste PC. " + root.grupo-detalhe;
-            accessible-expandable: true;
-            accessible-expanded: root.grupo-aberto;
-            accessible-action-default => { root.alternar-grupo(); }
-            accessible-action-expand => { root.alternar-grupo(); }
-            acionada => { root.alternar-grupo(); }
-            VerticalLayout {
-                alignment: center;
-                Image {
-                    width: 20px;
-                    height: 20px;
-                    source: root.grupo-aberto ? @image-url("icones/aberto.svg") : @image-url("icones/fechado.svg");
-                    colorize: Cores.apagado;
-                }
-            }
-            Icone {
-                qual: 6;
-                cor: Cores.apagado;
-            }
-            NomeDetalhe {
-                nome: "Outras pastas deste PC";
-                detalhe: root.grupo-detalhe;
-                alerta: root.grupo-alerta;
-            }
-        }
-        for pasta in root.encontradas: LinhaDePasta {
-            pasta: pasta;
-            recuo: 32px;
-            guardar-lugar: root.tem-adicionadas;
-            alternar => { root.alternar-pasta(pasta.id); }
-            abrir => { root.abrir-da-lista(pasta.id); }
-        }
-        // O Windows não deixa ler as pastas de outra conta: só dá para avisar que ela existe
-        for conta in root.outras-contas: Linha {
-            divisoria: true;
-            clicavel: false;
-            accessible-role: text;
-            accessible-label: "Outro usuário do PC: " + conta + ". " + aviso.detalhe;
-            Rectangle { width: 52px; }
-            VerticalLayout {
-                alignment: center;
-                Image {
-                    width: 20px;
-                    height: 20px;
-                    source: @image-url("icones/atencao.svg");
-                    colorize: Cores.alerta;
-                }
-            }
-            aviso := NomeDetalhe {
-                nome: conta;
-                detalhe: "Para salvar as pastas desta conta, entre nela e abra o Backupper";
-                alerta: true;
-            }
-        }
-        Linha {
-            height: root.recado == "" ? 40px : 48px;
-            divisoria: true;
-            accessible-role: button;
-            accessible-label: "Adicionar pasta";
-            accessible-action-default => { if (!root.escolhendo) { root.adicionar-pasta(); } }
-            acionada => { if (!root.escolhendo) { root.adicionar-pasta(); } }
-            Rectangle { width: 20px; }
-            VerticalLayout {
-                alignment: center;
-                Image {
-                    width: 20px;
-                    height: 20px;
-                    source: @image-url("icones/mais.svg");
-                    colorize: Cores.destaque;
-                }
-            }
-            if root.recado == "": Text {
-                horizontal-stretch: 1;
-                text: "Adicionar pasta…";
-                vertical-alignment: center;
-                font-size: 16px;
-                color: Cores.texto;
-            }
-            if root.recado != "": NomeDetalhe {
-                nome: "Adicionar pasta…";
-                detalhe: root.recado;
-                alerta: true;
-            }
-        }
-        Linha {
-            divisoria: true;
-            accessible-role: checkbox;
-            accessible-label: "Lista de programas instalados. Só os nomes";
-            accessible-checkable: true;
-            accessible-checked: root.com-lista;
-            accessible-action-default => { root.alternar-lista(); }
-            acionada => { root.alternar-lista(); }
-            Caixinha { marca: root.com-lista ? Marca.cheia : Marca.vazia; }
-            VerticalLayout {
-                alignment: center;
-                Image {
-                    width: 20px;
-                    height: 20px;
-                    source: @image-url("icones/lista.svg");
-                    colorize: root.com-lista ? Cores.texto : Cores.apagado;
-                }
-            }
-            NomeDetalhe {
-                nome: "Lista de programas instalados";
-                detalhe: "Só os nomes, para saber o que instalar de novo";
-            }
-        }
-    }
-
-    Rectangle { height: 20px; }
-    Titulo { text: "Onde guardar"; }
-    Rectangle { height: 10px; }
-    Painel {
-        if root.sem-sugestao: VerticalLayout {
-            padding: 6px;
-            CaixaDeAviso {
-                titulo: "Conecte um HD externo ou pendrive";
-                detalhe: "Ele aparece aqui sozinho, em alguns segundos.";
-            }
-        }
-        if root.procurando-discos: Text {
-            height: 48px;
-            text: "Procurando discos…";
-            vertical-alignment: center;
-            horizontal-alignment: center;
-            font-size: 16px;
-            color: Cores.apagado;
-        }
-        for disco[i] in root.discos: Linha {
-            divisoria: i > 0;
-            accessible-role: radio-button;
-            accessible-label: disco.nome + ", " + disco.detalhe + (disco.sugerido ? ". Sugerido" : "");
-            accessible-checkable: true;
-            accessible-checked: disco.escolhido;
-            accessible-action-default => { root.escolher-disco(i); }
-            acionada => { root.escolher-disco(i); }
-
-            VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 20px;
-                    height: 20px;
-                    border-radius: 10px;
-                    border-width: disco.escolhido ? 5px : 1.5px;
-                    border-color: disco.escolhido ? Cores.destaque : Cores.controle;
-                }
-            }
-            NomeDetalhe {
-                nome: disco.nome;
-                detalhe: disco.detalhe;
-                alerta: disco.alerta;
-            }
-            if disco.sugerido: VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    height: 24px;
-                    border-radius: 12px;
-                    background: Cores.linha;
-                    HorizontalLayout {
-                        padding-left: 11px;
-                        padding-right: 11px;
+        Rectangle { height: 10px; }
+        Painel {
+            // Se não couber na janela larga, só esta lista rola
+            ScrollView {
+                content-width: self.visible-width;
+                min-height: root.larga ? 0px : self.preferred-height;
+                preferred-height: linhas.preferred-height;
+                linhas := VerticalLayout {
+                    alignment: start;
+                    Linha {
+                        height: root.larga ? root.altura-da-linha : 36px;
+                        accessible-role: checkbox;
+                        accessible-label: "Todas as pastas";
+                        accessible-checkable: true;
+                        accessible-checked: root.todas == Marca.cheia;
+                        accessible-action-default => { root.alternar-todas(); }
+                        acionada => { root.alternar-todas(); }
+                        Caixinha { marca: root.todas; }
                         Text {
-                            text: "Sugerido";
+                            horizontal-stretch: 1;
+                            text: "Todas as pastas";
                             vertical-alignment: center;
-                            font-size: 13px;
-                            font-weight: 600;
+                            font-size: 16px;
+                            color: Cores.apagado;
+                        }
+                    }
+                    for pasta in root.pastas: LinhaDePasta {
+                        height: root.altura-da-linha;
+                        pasta: pasta;
+                        guardar-lugar: root.tem-adicionadas;
+                        alternar => { root.alternar-pasta(pasta.id); }
+                        tirar => { root.tirar-pasta(pasta.id); }
+                        abrir => { root.abrir-da-lista(pasta.id); }
+                    }
+                    if root.tem-grupo: Linha {
+                        height: root.altura-da-linha;
+                        divisoria: true;
+                        accessible-role: button;
+                        accessible-label: "Outras pastas deste PC. " + root.grupo-detalhe;
+                        accessible-expandable: true;
+                        accessible-expanded: root.grupo-aberto;
+                        accessible-action-default => { root.alternar-grupo(); }
+                        accessible-action-expand => { root.alternar-grupo(); }
+                        acionada => { root.alternar-grupo(); }
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                width: 20px;
+                                height: 20px;
+                                source: root.grupo-aberto ? @image-url("icones/aberto.svg") : @image-url("icones/fechado.svg");
+                                colorize: Cores.apagado;
+                            }
+                        }
+                        Icone {
+                            qual: 6;
+                            cor: Cores.apagado;
+                        }
+                        NomeDetalhe {
+                            nome: "Outras pastas deste PC";
+                            detalhe: root.grupo-detalhe;
+                            alerta: root.grupo-alerta;
+                        }
+                    }
+                    for pasta in root.encontradas: LinhaDePasta {
+                        height: root.altura-da-linha;
+                        pasta: pasta;
+                        recuo: 32px;
+                        guardar-lugar: root.tem-adicionadas;
+                        alternar => { root.alternar-pasta(pasta.id); }
+                        abrir => { root.abrir-da-lista(pasta.id); }
+                    }
+                    // O Windows não deixa ler as pastas de outra conta: só dá para avisar que ela existe
+                    for conta in root.outras-contas: Linha {
+                        height: root.altura-da-linha;
+                        divisoria: true;
+                        clicavel: false;
+                        accessible-role: text;
+                        accessible-label: "Outro usuário do PC: " + conta + ". " + aviso.detalhe;
+                        Rectangle { width: 52px; }
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                width: 20px;
+                                height: 20px;
+                                source: @image-url("icones/atencao.svg");
+                                colorize: Cores.alerta;
+                            }
+                        }
+                        aviso := NomeDetalhe {
+                            nome: conta;
+                            detalhe: "Para salvar as pastas desta conta, entre nela e abra o Backupper";
+                            alerta: true;
+                        }
+                    }
+                    Linha {
+                        height: root.larga || root.recado != "" ? root.altura-da-linha : 40px;
+                        divisoria: true;
+                        accessible-role: button;
+                        accessible-label: "Adicionar pasta";
+                        accessible-action-default => { if (!root.escolhendo) { root.adicionar-pasta(); } }
+                        acionada => { if (!root.escolhendo) { root.adicionar-pasta(); } }
+                        Rectangle { width: 20px; }
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                width: 20px;
+                                height: 20px;
+                                source: @image-url("icones/mais.svg");
+                                colorize: Cores.destaque;
+                            }
+                        }
+                        if root.recado == "": Text {
+                            horizontal-stretch: 1;
+                            text: "Adicionar pasta…";
+                            vertical-alignment: center;
+                            font-size: 16px;
                             color: Cores.texto;
+                        }
+                        if root.recado != "": NomeDetalhe {
+                            nome: "Adicionar pasta…";
+                            detalhe: root.recado;
+                            alerta: true;
+                        }
+                    }
+                    Linha {
+                        height: root.altura-da-linha;
+                        divisoria: true;
+                        accessible-role: checkbox;
+                        accessible-label: "Lista de programas instalados. Só os nomes";
+                        accessible-checkable: true;
+                        accessible-checked: root.com-lista;
+                        accessible-action-default => { root.alternar-lista(); }
+                        acionada => { root.alternar-lista(); }
+                        Caixinha { marca: root.com-lista ? Marca.cheia : Marca.vazia; }
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                width: 20px;
+                                height: 20px;
+                                source: @image-url("icones/lista.svg");
+                                colorize: root.com-lista ? Cores.texto : Cores.apagado;
+                            }
+                        }
+                        NomeDetalhe {
+                            nome: "Lista de programas instalados";
+                            detalhe: "Só os nomes, para saber o que instalar de novo";
                         }
                     }
                 }
             }
         }
-        if root.discos.length > 0: LinhaDoNome {
-            nome: root.nome-do-backup;
-            data: root.data-do-backup;
-            pasta: root.nome-da-pasta;
-            arquivo: root.so-a-lista;
-            editando <=> root.editando-nome;
-            mudar(nome) => { root.mudar-nome(nome); }
+    }
+
+    guardar := VerticalLayout {
+        x: root.width - self.width;
+        y: root.larga ? 0 : salvar.preferred-height + 20px;
+        width: root.coluna;
+        height: root.larga ? root.height : self.preferred-height;
+        Titulo { text: "Onde guardar"; }
+        Rectangle { height: 10px; }
+        Painel {
+            if root.sem-sugestao: VerticalLayout {
+                padding: 6px;
+                CaixaDeAviso {
+                    titulo: "Conecte um HD externo ou pendrive";
+                    detalhe: "Ele aparece aqui sozinho, em alguns segundos.";
+                }
+            }
+            if root.procurando-discos: Text {
+                height: 48px;
+                text: "Procurando discos…";
+                vertical-alignment: center;
+                horizontal-alignment: center;
+                font-size: 16px;
+                color: Cores.apagado;
+            }
+            for disco[i] in root.discos: Linha {
+                height: root.altura-da-linha;
+                divisoria: i > 0;
+                accessible-role: radio-button;
+                accessible-label: disco.nome + ", " + disco.detalhe + (disco.sugerido ? ". Sugerido" : "");
+                accessible-checkable: true;
+                accessible-checked: disco.escolhido;
+                accessible-action-default => { root.escolher-disco(i); }
+                acionada => { root.escolher-disco(i); }
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 20px;
+                        height: 20px;
+                        border-radius: 10px;
+                        border-width: disco.escolhido ? 5px : 1.5px;
+                        border-color: disco.escolhido ? Cores.destaque : Cores.controle;
+                    }
+                }
+                NomeDetalhe {
+                    nome: disco.nome;
+                    detalhe: disco.detalhe;
+                    alerta: disco.alerta;
+                }
+                if disco.sugerido: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 24px;
+                        border-radius: 12px;
+                        background: Cores.linha;
+                        HorizontalLayout {
+                            padding-left: 11px;
+                            padding-right: 11px;
+                            Text {
+                                text: "Sugerido";
+                                vertical-alignment: center;
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: Cores.texto;
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle { min-height: 0; } // na janela larga, o nome fica no fim do painel
+            if root.discos.length > 0: LinhaDoNome {
+                height: root.altura-da-linha;
+                nome: root.nome-do-backup;
+                data: root.data-do-backup;
+                pasta: root.nome-da-pasta;
+                arquivo: root.so-a-lista;
+                editando <=> root.editando-nome;
+                mudar(nome) => { root.mudar-nome(nome); }
+            }
         }
     }
 }
@@ -1206,6 +1248,10 @@ export component Janela inherits Window {
     in-out property <bool> confirmando; // perguntando se é mesmo para cancelar
     in-out property <bool> parando;     // já pediu para parar, esperando a cópia responder
 
+    // Na janela larga, as telas usam o espaço dos lados
+    property <bool> larga: root.width >= 1000px;
+    property <length> margem:
+        Math.max(24px, (root.width - (root.larga && root.fase != Fase.fim ? 1112px : 640px)) / 2);
     property <bool> trabalhando: root.fase == Fase.copiando || root.fase == Fase.conferindo;
 
     callback alternar-pasta(int);
@@ -1236,6 +1282,7 @@ export component Janela inherits Window {
         if root.versao-nova != "" && root.fase == Fase.escolha: FaixaDeVersao {
             height: 52px;
             versao: root.versao-nova;
+            margem: root.margem;
             clicado => { root.baixar-versao-nova(root.versao-nova); }
         }
 
@@ -1246,12 +1293,15 @@ export component Janela inherits Window {
             // Um clique no vazio termina de mudar o nome
             if root.editando-nome: TouchArea { clicked => { root.editando-nome = false; } }
             VerticalLayout {
-                padding: 24px;
+                padding-left: root.margem;
+                padding-right: root.margem;
                 padding-top: 20px;
                 padding-bottom: 20px;
                 alignment: start;
 
                 if root.fase == Fase.escolha: Escolha {
+                    larga: root.larga;
+                    altura-visivel: rolagem.visible-height - 40px;
                     pastas: root.pastas;
                     discos: root.discos;
                     procurando-discos: root.procurando-discos;
@@ -1317,8 +1367,8 @@ export component Janela inherits Window {
                 background: Cores.linha;
             }
             HorizontalLayout {
-                padding-left: 24px;
-                padding-right: 24px;
+                x: root.margem;
+                width: parent.width - 2 * root.margem;
                 spacing: 16px;
                 VerticalLayout {
                     alignment: center;
