@@ -15,6 +15,7 @@ texto da seção para a página da Release. Escreva para quem usa o programa.
 - **Outras contas do PC:** se mais alguém usa o PC, o programa avisa e mostra o nome. Para salvar as pastas dessa pessoa, entre na conta dela e abra o Backupper lá.
 - **O relatório diz o que ficou de fora:** agora ele traz os nomes dos arquivos que estão só no OneDrive e dos atalhos que levam a outras pastas, com o lugar para onde cada um leva. A tela final também avisa quando houver um atalho desses.
 - **Lembrete de remover com segurança:** aparece também para HD externo e quando a conferência é pulada.
+- **Menos memória:** backups com muitos arquivos gastam bem menos memória, o que ajuda em PCs antigos.
 
 ### Correções
 

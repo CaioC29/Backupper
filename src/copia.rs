@@ -134,11 +134,12 @@ impl Resultado {
     }
 }
 
-/// Um arquivo já copiado, à espera da conferência
+/// Um arquivo já copiado, à espera da conferência. Podem ser centenas de milhares: por isso,
+/// guarda só a parte do caminho que é igual na origem e no destino.
 struct Copiado {
+    /// Posição, na lista de origens, da pasta dele
     pasta: usize,
-    origem: PathBuf,
-    destino: PathBuf,
+    relativo: Box<Path>,
     bytes: u64,
     digital: u32,
 }
@@ -177,7 +178,7 @@ pub fn fazer_backup(
             };
             let copiados = copiar_tudo(origens, &destino, fat32, parar, &mut avisar, &mut resultado);
             if resultado.fim == Fim::Conferido {
-                conferir_tudo(&copiados, &destino, origens.len(), parar, &mut avisar, &mut resultado);
+                conferir_tudo(&copiados, &destino, origens, parar, &mut avisar, &mut resultado);
             }
             finalizar(&destino, origens, &mut resultado);
         }
@@ -319,7 +320,8 @@ fn copiar_tudo(
                 Item::Arquivo(caminho, dados) => (caminho, dados),
             };
 
-            let alvo = alvo_da_pasta.join(caminho.strip_prefix(&origem.caminho).unwrap());
+            let relativo = caminho.strip_prefix(&origem.caminho).unwrap();
+            let alvo = alvo_da_pasta.join(relativo);
             let inicio = feitos;
             if fat32 && dados.len() > LIMITE_FAT32 {
                 feitos = inicio + dados.len();
@@ -345,7 +347,7 @@ fn copiar_tudo(
                     let bytes = feitos - inicio;
                     resultado.bytes += bytes;
                     avisar(Aviso::Arquivo { etapa: Etapa::Copiando, caminho: &caminho, bytes, falha: None });
-                    copiados.push(Copiado { pasta: i, origem: caminho, destino: alvo, bytes, digital });
+                    copiados.push(Copiado { pasta: i, relativo: relativo.into(), bytes, digital });
                     true
                 }
                 Err(Erro::Cancelado) => {
@@ -483,32 +485,34 @@ fn ler(arquivo: &mut File, bloco: &mut [u8]) -> io::Result<usize> {
 fn conferir_tudo(
     copiados: &[Copiado],
     base: &Path,
-    pastas: usize,
+    origens: &[Origem],
     parar: &AtomicBool,
     avisar: &mut impl FnMut(Aviso),
     resultado: &mut Resultado,
 ) {
     let mut memoria = vec![Pagina([0; 4096]); 256];
-    let mut feitos = vec![0; pastas];
+    let mut feitos = vec![0; origens.len()];
     for c in copiados {
+        let origem = &origens[c.pasta];
+        let destino = base.join(&origem.nome).join(&c.relativo);
         let inicio = feitos[c.pasta];
         let andou = |n| {
             feitos[c.pasta] += n;
             avisar(Aviso::Andamento(Andamento {
                 etapa: Etapa::Conferindo,
                 pasta: c.pasta,
-                arquivo: &c.destino,
+                arquivo: &destino,
                 bytes_do_arquivo: (feitos[c.pasta] - inicio, c.bytes),
                 bytes_da_pasta: feitos[c.pasta],
             }));
         };
-        let motivo = match digital_gravada(&c.destino, &mut memoria, parar, andou) {
+        let motivo = match digital_gravada(&destino, &mut memoria, parar, andou) {
             Err(Erro::Cancelado) => {
                 resultado.fim = Fim::SemConferir;
                 return;
             }
             Ok(digital) if digital == c.digital => {
-                avisar(Aviso::Arquivo { etapa: Etapa::Conferindo, caminho: &c.destino, bytes: c.bytes, falha: None });
+                avisar(Aviso::Arquivo { etapa: Etapa::Conferindo, caminho: &destino, bytes: c.bytes, falha: None });
                 continue;
             }
             Ok(_) => "a cópia saiu diferente do original".to_string(),
@@ -521,7 +525,7 @@ fn conferir_tudo(
                 format!("não deu para conferir a cópia: {}", motivo(&erro))
             }
         };
-        falhar(c.origem.clone(), motivo, Etapa::Conferindo, resultado, avisar);
+        falhar(origem.caminho.join(&c.relativo), motivo, Etapa::Conferindo, resultado, avisar);
     }
 }
 
@@ -822,6 +826,35 @@ mod testes {
         });
         assert_eq!(r.falhas.len(), 1);
         assert_eq!(r.falhas[0].motivo, "a cópia saiu diferente do original");
+    }
+
+    #[test]
+    fn a_conferencia_aponta_o_arquivo_certo_entre_nomes_iguais() {
+        let t = Temp::nova("iguais");
+        let origens = ["Documentos", "Imagens", "Fotos"].map(|nome| Origem { nome: nome.into(), caminho: t.origem().join(nome) });
+        for origem in &origens {
+            fs::create_dir_all(origem.caminho.join("sub")).unwrap();
+            for nome in ["foto.jpg", r"sub\foto.jpg"] {
+                fs::write(origem.caminho.join(nome), format!("{} {nome}", origem.nome)).unwrap();
+            }
+        }
+        // Com tudo copiado, estraga uma cópia só, sem mudar o tamanho dela
+        let (destino, mut estragou, mut conferidos) = (t.0.join("destino"), false, vec![]);
+        let r = fazer_backup(&pedido(&origens, &destino), &AtomicBool::new(false), |aviso| match aviso {
+            Aviso::Andamento(a) if a.etapa == Etapa::Conferindo && !std::mem::replace(&mut estragou, true) => {
+                let base = fs::read_dir(&destino).unwrap().next().unwrap().unwrap().path();
+                fs::write(base.join(r"Imagens\sub\foto.jpg"), r"imagens sub\foto.jpg").unwrap();
+            }
+            Aviso::Arquivo { etapa: Etapa::Conferindo, caminho, falha: None, .. } => conferidos.push(caminho.to_path_buf()),
+            _ => {}
+        });
+        let falhas: Vec<_> = r.falhas.iter().map(|f| (f.caminho.clone(), f.motivo.as_str())).collect();
+        assert_eq!(falhas, [(origens[1].caminho.join(r"sub\foto.jpg"), "a cópia saiu diferente do original")]);
+        // Os outros cinco foram mesmo relidos no destino, cada um uma vez
+        conferidos.sort();
+        conferidos.dedup();
+        assert_eq!(conferidos.len(), 5);
+        assert!(conferidos.iter().all(|c| c.starts_with(&destino) && !c.ends_with(r"Imagens\sub\foto.jpg")));
     }
 
     /// Faz o papel de tirar o pendrive: some com o destino depois do primeiro arquivo da etapa
