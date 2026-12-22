@@ -93,11 +93,13 @@ global Icones {
     ];
 }
 
-// Entre uma linha e outra de um painel
+// Entre uma linha e outra de um painel. Começa sempre num pixel inteiro da tela (phx): em posição
+// quebrada, o Slint às vezes a apaga quando o mouse passa e não desenha de novo
 component Divisoria inherits Rectangle {
     y: 0;
     height: 1px;
     Rectangle {
+        y: Math.round(root.absolute-position.y / 1phx) * 1phx - root.absolute-position.y;
         width: parent.width - 28px;
         background: Cores.linha;
     }
@@ -623,11 +625,12 @@ component Escolha inherits Rectangle {
     callback abrir-da-lista(int);
     callback escolher-disco(int);
 
-    // As linhas crescem para encher a janela larga, iguais dos dois lados
+    // As linhas crescem para encher a janela larga, iguais dos dois lados.
+    // O 0,1 evita que o arredondamento passe da altura e mostre a barra de rolagem à toa
     property <int> quantas-linhas:
         3 + root.pastas.length + (root.tem-grupo ? 1 : 0) + root.encontradas.length + root.outras-contas.length;
     property <length> altura-da-linha: !root.larga ? 48px
-        : Math.clamp((root.altura-visivel - cabeca.preferred-height - 18px) / root.quantas-linhas, 48px, 84px);
+        : Math.clamp((root.altura-visivel - cabeca.preferred-height - 18.1px) / root.quantas-linhas, 48px, 84px);
     property <length> coluna: root.larga ? (root.width - 32px) / 2 : root.width;
 
     height: root.larga ? Math.max(root.altura-visivel, guardar.preferred-height)
