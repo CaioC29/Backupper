@@ -112,7 +112,7 @@ component Linha inherits Rectangle {
     callback acionada;
     callback apagada; // tecla Delete
 
-    height: 48px;
+    height: 56px;
     background: root.clicavel && toque.has-hover ? Cores.sobre : transparent;
     animate background { duration: 120ms; }
 
@@ -625,12 +625,6 @@ component Escolha inherits Rectangle {
     callback abrir-da-lista(int);
     callback escolher-disco(int);
 
-    // As linhas crescem para encher a janela larga, iguais dos dois lados.
-    // O 0,1 evita que o arredondamento passe da altura e mostre a barra de rolagem à toa
-    property <int> quantas-linhas:
-        3 + root.pastas.length + (root.tem-grupo ? 1 : 0) + root.encontradas.length + root.outras-contas.length;
-    property <length> altura-da-linha: !root.larga ? 48px
-        : Math.clamp((root.altura-visivel - cabeca.preferred-height - 18.1px) / root.quantas-linhas, 48px, 84px);
     property <length> coluna: root.larga ? (root.width - 32px) / 2 : root.width;
 
     height: root.larga ? Math.max(root.altura-visivel, guardar.preferred-height)
@@ -641,7 +635,7 @@ component Escolha inherits Rectangle {
         y: 0;
         width: root.coluna;
         height: root.larga ? root.height : self.preferred-height;
-        cabeca := HorizontalLayout {
+        HorizontalLayout {
             Titulo {
                 horizontal-stretch: 1;
                 text: "O que salvar";
@@ -655,15 +649,16 @@ component Escolha inherits Rectangle {
         }
         Rectangle { height: 10px; }
         Painel {
-            // Se não couber na janela larga, só esta lista rola
+            // Se não couber na janela larga, só as pastas rolam
             ScrollView {
                 content-width: self.visible-width;
                 min-height: root.larga ? 0px : self.preferred-height;
                 preferred-height: linhas.preferred-height;
+                max-height: self.preferred-height;
                 linhas := VerticalLayout {
                     alignment: start;
                     Linha {
-                        height: root.larga ? root.altura-da-linha : 36px;
+                        height: root.larga ? 56px : 44px;
                         accessible-role: checkbox;
                         accessible-label: "Todas as pastas";
                         accessible-checkable: true;
@@ -680,7 +675,6 @@ component Escolha inherits Rectangle {
                         }
                     }
                     for pasta in root.pastas: LinhaDePasta {
-                        height: root.altura-da-linha;
                         pasta: pasta;
                         guardar-lugar: root.tem-adicionadas;
                         alternar => { root.alternar-pasta(pasta.id); }
@@ -688,7 +682,6 @@ component Escolha inherits Rectangle {
                         abrir => { root.abrir-da-lista(pasta.id); }
                     }
                     if root.tem-grupo: Linha {
-                        height: root.altura-da-linha;
                         divisoria: true;
                         accessible-role: button;
                         accessible-label: "Outras pastas deste PC. " + root.grupo-detalhe;
@@ -717,7 +710,6 @@ component Escolha inherits Rectangle {
                         }
                     }
                     for pasta in root.encontradas: LinhaDePasta {
-                        height: root.altura-da-linha;
                         pasta: pasta;
                         recuo: 32px;
                         guardar-lugar: root.tem-adicionadas;
@@ -726,7 +718,6 @@ component Escolha inherits Rectangle {
                     }
                     // O Windows não deixa ler as pastas de outra conta: só dá para avisar que ela existe
                     for conta in root.outras-contas: Linha {
-                        height: root.altura-da-linha;
                         divisoria: true;
                         clicavel: false;
                         accessible-role: text;
@@ -747,60 +738,60 @@ component Escolha inherits Rectangle {
                             alerta: true;
                         }
                     }
-                    Linha {
-                        height: root.larga || root.recado != "" ? root.altura-da-linha : 40px;
-                        divisoria: true;
-                        accessible-role: button;
-                        accessible-label: "Adicionar pasta";
-                        accessible-action-default => { if (!root.escolhendo) { root.adicionar-pasta(); } }
-                        acionada => { if (!root.escolhendo) { root.adicionar-pasta(); } }
-                        Rectangle { width: 20px; }
-                        VerticalLayout {
-                            alignment: center;
-                            Image {
-                                width: 20px;
-                                height: 20px;
-                                source: @image-url("icones/mais.svg");
-                                colorize: Cores.destaque;
-                            }
-                        }
-                        if root.recado == "": Text {
-                            horizontal-stretch: 1;
-                            text: "Adicionar pasta…";
-                            vertical-alignment: center;
-                            font-size: 16px;
-                            color: Cores.texto;
-                        }
-                        if root.recado != "": NomeDetalhe {
-                            nome: "Adicionar pasta…";
-                            detalhe: root.recado;
-                            alerta: true;
-                        }
+                }
+            }
+            Linha {
+                height: root.larga || root.recado != "" ? 56px : 48px;
+                divisoria: true;
+                accessible-role: button;
+                accessible-label: "Adicionar pasta";
+                accessible-action-default => { if (!root.escolhendo) { root.adicionar-pasta(); } }
+                acionada => { if (!root.escolhendo) { root.adicionar-pasta(); } }
+                Rectangle { width: 20px; }
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: 20px;
+                        height: 20px;
+                        source: @image-url("icones/mais.svg");
+                        colorize: Cores.destaque;
                     }
-                    Linha {
-                        height: root.altura-da-linha;
-                        divisoria: true;
-                        accessible-role: checkbox;
-                        accessible-label: "Lista de programas instalados. Só os nomes";
-                        accessible-checkable: true;
-                        accessible-checked: root.com-lista;
-                        accessible-action-default => { root.alternar-lista(); }
-                        acionada => { root.alternar-lista(); }
-                        Caixinha { marca: root.com-lista ? Marca.cheia : Marca.vazia; }
-                        VerticalLayout {
-                            alignment: center;
-                            Image {
-                                width: 20px;
-                                height: 20px;
-                                source: @image-url("icones/lista.svg");
-                                colorize: root.com-lista ? Cores.texto : Cores.apagado;
-                            }
-                        }
-                        NomeDetalhe {
-                            nome: "Lista de programas instalados";
-                            detalhe: "Só os nomes, para saber o que instalar de novo";
-                        }
+                }
+                if root.recado == "": Text {
+                    horizontal-stretch: 1;
+                    text: "Adicionar pasta…";
+                    vertical-alignment: center;
+                    font-size: 16px;
+                    color: Cores.texto;
+                }
+                if root.recado != "": NomeDetalhe {
+                    nome: "Adicionar pasta…";
+                    detalhe: root.recado;
+                    alerta: true;
+                }
+            }
+            Rectangle { min-height: 0; } // na janela larga, a lista de programas fica no fim do painel
+            Linha {
+                divisoria: true;
+                accessible-role: checkbox;
+                accessible-label: "Lista de programas instalados. Só os nomes";
+                accessible-checkable: true;
+                accessible-checked: root.com-lista;
+                accessible-action-default => { root.alternar-lista(); }
+                acionada => { root.alternar-lista(); }
+                Caixinha { marca: root.com-lista ? Marca.cheia : Marca.vazia; }
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: 20px;
+                        height: 20px;
+                        source: @image-url("icones/lista.svg");
+                        colorize: root.com-lista ? Cores.texto : Cores.apagado;
                     }
+                }
+                NomeDetalhe {
+                    nome: "Lista de programas instalados";
+                    detalhe: "Só os nomes, para saber o que instalar de novo";
                 }
             }
         }
@@ -822,7 +813,7 @@ component Escolha inherits Rectangle {
                 }
             }
             if root.procurando-discos: Text {
-                height: 48px;
+                height: 56px;
                 text: "Procurando discos…";
                 vertical-alignment: center;
                 horizontal-alignment: center;
@@ -830,7 +821,6 @@ component Escolha inherits Rectangle {
                 color: Cores.apagado;
             }
             for disco[i] in root.discos: Linha {
-                height: root.altura-da-linha;
                 divisoria: i > 0;
                 accessible-role: radio-button;
                 accessible-label: disco.nome + ", " + disco.detalhe + (disco.sugerido ? ". Sugerido" : "");
@@ -876,7 +866,7 @@ component Escolha inherits Rectangle {
             }
             Rectangle { min-height: 0; } // na janela larga, o nome fica no fim do painel
             if root.discos.length > 0: LinhaDoNome {
-                height: root.altura-da-linha;
+                height: 56px;
                 nome: root.nome-do-backup;
                 data: root.data-do-backup;
                 pasta: root.nome-da-pasta;
@@ -1278,7 +1268,7 @@ export component Janela inherits Window {
     background: Cores.fundo;
     default-font-family: "Segoe UI";
     preferred-width: 580px;
-    preferred-height: 934px; // numa tela pequena, ajustar_a_tela (src/main.rs) diminui
+    preferred-height: 1044px; // numa tela pequena, ajustar_a_tela (src/main.rs) diminui
     min-width: 440px;
     min-height: 380px;
 

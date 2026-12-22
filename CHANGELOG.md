@@ -10,7 +10,7 @@ texto da seção para a página da Release. Escreva para quem usa o programa.
 
 ### Melhorias
 
-- **Visual novo:** letras maiores nas três telas. Durante a cópia, o tempo que falta aparece em destaque. Com a janela maximizada, se a tela tiver largura, o programa usa o espaço dos lados: as pastas e os discos ficam lado a lado, e a cópia mostra em que pasta está cada arquivo.
+- **Visual novo:** letras maiores nas três telas e mais espaço entre os itens da tela inicial. Durante a cópia, o tempo que falta aparece em destaque. Com a janela maximizada, se a tela tiver largura, o programa usa o espaço dos lados: as pastas e os discos ficam lado a lado, e a cópia mostra em que pasta está cada arquivo.
 - **Tela final mais clara:** o que você precisa resolver antes de formatar o PC fica numa caixa amarela, separado do que é só bom saber.
 - **Disco sugerido:** o disco mais indicado para o backup ganhou uma etiqueta. Se não houver nenhum seguro, o programa pede para conectar um HD externo ou pendrive.
 - **Aviso de disco errado:** o programa não escolhe mais sozinho o disco do Windows, porque o backup sumiria ao formatar. Ele também percebe quando outra letra, como `D:`, é só uma divisão do mesmo disco, ou quando não dá para saber onde o disco fica. Você ainda pode escolher um desses, mas o aviso aparece ao lado do botão e na tela final. A exceção é a lista de programas sozinha: o Windows não deixa salvá-la direto no `C:`, então o botão fica desligado.
