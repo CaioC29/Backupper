@@ -3,10 +3,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Programas que estavam instalados - {{nome}}</title>
-<link rel="icon" href='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="56"><rect width="20" height="20" rx="4" fill="%2334333b"/><path d="M4.1 5.9 15.9 4.1 14.5 15.9M15.9 4.1 4.1 15.9" fill="none" stroke="%23e65050" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg>'>
+<link rel="icon" href='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="56"><rect width="20" height="20" rx="4" fill="%2300807b"/><path d="M4.1 5.9 15.9 4.1 14.5 15.9M15.9 4.1 4.1 15.9" fill="none" stroke="%23fff" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg>'>
 <style>
-:root{color-scheme:light dark;--fundo:#f6f4f5;--painel:#fff;--linha:#e5dfe2;--texto:#222023;--apagado:#645d63;--alerta:#8f5200}
-@media screen and (prefers-color-scheme:dark){:root{--fundo:#18161a;--painel:#222023;--linha:#39353b;--texto:#f5f2f4;--apagado:#aea7b0;--alerta:#f0b866}}
+:root{color-scheme:light dark;--fundo:#f6f4f5;--painel:#fff;--linha:#e5dfe2;--texto:#222023;--apagado:#645d63;--alerta:#8f5200;--destaque:#00807b}
+@media screen and (prefers-color-scheme:dark){:root{--fundo:#18161a;--painel:#222023;--linha:#39353b;--texto:#f5f2f4;--apagado:#aea7b0;--alerta:#f0b866;--destaque:#52bfb9}}
 body{max-width:860px;margin:0 auto;padding:36px 24px 48px;background:var(--fundo);color:var(--apagado);font:15px/1.5 "Segoe UI",Arial,sans-serif}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:18px}
 header div{flex:1 1 300px}
@@ -23,7 +23,7 @@ h2,details{margin-top:32px}
 :not(.dica)+.dica{margin-top:14px}
 .dica svg{flex:none}
 .aviso p:last-child{margin-top:14px;padding-top:12px;border-top:1px solid var(--linha)}
-i{color:#e65050;font-style:normal}
+i{color:var(--destaque);font-style:normal}
 b{color:var(--alerta);font-weight:400}
 button{padding:8px 16px;border:1px solid var(--linha);border-radius:8px;background:var(--painel);color:var(--texto);font:inherit;cursor:pointer}
 table{width:100%;margin-top:10px;padding:4px;border-spacing:0}
@@ -31,15 +31,15 @@ th,td{padding:9px 14px;text-align:left;vertical-align:top}
 th{font-size:13px;font-weight:400}
 tr+tr td{border-top:1px solid var(--linha)}
 .v{white-space:nowrap}
-input{width:16px;height:16px;margin:0 10px 0 -26px;vertical-align:-3px;accent-color:#e65050;cursor:pointer}
+input{width:16px;height:16px;margin:0 10px 0 -26px;vertical-align:-3px;accent-color:#00807b;cursor:pointer}
 body>table tr>:first-child{padding-left:40px}
 .feito td{color:var(--apagado);font-weight:400}
 .feito td+td{opacity:.6}
 td a{float:right;margin:4px 0 0 12px;line-height:0;color:var(--apagado);opacity:.45}
 tr:hover td a,td a:focus{opacity:1}
-td a:hover{color:#e65050}
+td a:hover{color:var(--destaque)}
 header>a{line-height:0}
-footer a{color:#e65050;font-weight:600;text-decoration:none}
+footer a{color:var(--destaque);font-weight:600;text-decoration:none}
 footer a:hover{text-decoration:underline}
 summary{display:flex;align-items:center;gap:14px;padding:12px 18px;cursor:pointer}
 summary::-webkit-details-marker{display:none}
@@ -52,11 +52,11 @@ footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--linha);font-s
 @media(max-width:560px){body{padding:22px 12px}th{display:none}td{display:block;padding:0 12px}tr td+td{border:0}td:first-child{padding-top:8px}td:last-child{padding-bottom:8px}body>table td{padding-left:40px}}
 @media print{:root{color-scheme:light}button,td a{display:none}body{max-width:none;padding:0;font-size:11px}th,td{padding:3px 8px}tr{break-inside:avoid}}
 </style>
-<header><a href="https://github.com/CaioC29/Backupper" target="_blank" rel="noreferrer" title="Página do Backupper"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="56"><rect width="20" height="20" rx="4" fill="#34333b"/><path d="M4.1 5.9 15.9 4.1 14.5 15.9M15.9 4.1 4.1 15.9" fill="none" stroke="#e65050" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg></a><div><h1>Programas que estavam instalados</h1><p>{{nome}}, em {{data}}</p></div><span class=botoes><button id=limpar hidden>Desmarcar tudo</button><button id=copiar hidden>Copiar lista</button></span></header>
+<header><a href="https://github.com/CaioC29/Backupper" target="_blank" rel="noreferrer" title="Página do Backupper"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="56"><rect width="20" height="20" rx="4" fill="#00807b"/><path d="M4.1 5.9 15.9 4.1 14.5 15.9M15.9 4.1 4.1 15.9" fill="none" stroke="#fff" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg></a><div><h1>Programas que estavam instalados</h1><p>{{nome}}, em {{data}}</p></div><span class=botoes><button id=limpar hidden>Desmarcar tudo</button><button id=copiar hidden>Copiar lista</button></span></header>
 <div class="painel aviso">
 <p class=topo>Use esta lista para ajudar a saber o que instalar de novo.
 <p>Instale só o que você vai usar.
-<p class=dica><svg viewBox="0 0 20 20" width="16" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="16" height="16" rx="3" fill="#e65050"/><path d="m6 10 3 3 5-6" stroke="#fff"/></svg>Se quiser, marque o que já instalou, para ter o controle do que falta.
+<p class=dica><svg viewBox="0 0 20 20" width="16" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="16" height="16" rx="3" fill="#00807b"/><path d="m6 10 3 3 5-6" stroke="#fff"/></svg>Se quiser, marque o que já instalou, para ter o controle do que falta.
 <p class=dica><svg viewBox="0 0 20 20" width="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4.5 4.5"/></svg>Clique na lupa ao lado do nome para pesquisar o programa no Google.
 <p><b>Ela é só uma lista: os programas não foram copiados.</b>
 </div>
