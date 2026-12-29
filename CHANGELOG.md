@@ -6,6 +6,16 @@ Como usar: antes de lançar uma versão, crie uma seção no topo com o título
 texto da seção para a página da Release. Escreva para quem usa o programa.
 -->
 
+## 1.0.0-beta.7
+
+### Melhorias
+
+- **Cores e ícone novos:** o vermelho deu lugar ao turquesa, porque vermelho lembra erro. Agora, a cor que chama a atenção é o amarelo dos avisos. A página com a lista de programas também mudou.
+
+### Correções
+
+- Na tela final, o nome ou o caminho muito comprido de um arquivo que falhou não passa mais da borda da janela: ele quebra a linha e aparece inteiro.
+
 ## 1.0.0-beta.6
 
 ### Melhorias
