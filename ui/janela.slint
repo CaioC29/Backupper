@@ -59,8 +59,8 @@ export struct LinhaRecado {
 // O que a janela está mostrando
 export enum Fase { escolha, copiando, conferindo, fim }
 
-// Cores: mude aqui para trocar o visual do programa inteiro. O destaque é a cor da seta
-// do ícone, e os tons neutros partem do fundo dele (#222023).
+// Cores: mude aqui para trocar o visual do programa inteiro. O destaque é a cor do fundo
+// do ícone, e os tons neutros partem do #222023.
 // Em cada linha, a primeira é a do tema escuro e a segunda a do claro (segue o Windows).
 global Cores {
     in property <bool> escuro: Palette.color-scheme == ColorScheme.dark;
@@ -71,10 +71,11 @@ global Cores {
     out property <color> controle: escuro ? #8d868f : #857d83;    // contorno das caixinhas
     out property <color> texto: escuro ? #f5f2f4 : #222023;
     out property <color> apagado: escuro ? #aea7b0 : #645d63;     // textos secundários
-    out property <color> destaque: #e65050;
-    out property <color> destaque-sobre: #f06a66;                 // botão com o mouse em cima
-    out property <color> no-destaque: #1a0b0c;                    // texto em cima do destaque
-    // Avisos e erros ficam em âmbar: em vermelho, pareceriam só mais um destaque
+    out property <color> destaque: #00807b;                       // o que é preenchido, como o botão
+    out property <color> destaque-sobre: #006e6a;                 // botão com o mouse em cima
+    out property <color> no-destaque: #ffffff;                    // texto em cima do destaque
+    out property <color> destaque-fino: escuro ? #52bfb9 : #00807b; // linhas, ícones e textos
+    // Avisos e erros ficam em âmbar, a única cor que foge do turquesa
     out property <color> alerta: escuro ? #f0b866 : #8f5200;
     out property <color> aviso-fundo: escuro ? #33291b : #fdf1dd; // a caixa dos avisos importantes
     out property <color> aviso-borda: escuro ? #6d5230 : #dcb577;
@@ -148,7 +149,7 @@ component Linha inherits Rectangle {
         height: parent.height - 6px;
         border-width: 2px;
         border-radius: 8px;
-        border-color: Cores.destaque;
+        border-color: Cores.destaque-fino;
     }
 }
 
@@ -244,7 +245,7 @@ component FaixaDeVersao inherits Rectangle {
                 height: 32px;
                 border-radius: 8px;
                 border-width: foco.has-focus ? 2px : 0px;
-                border-color: white;
+                border-color: black;
                 background: Cores.no-destaque;
                 HorizontalLayout {
                     padding-left: 16px;
@@ -254,7 +255,7 @@ component FaixaDeVersao inherits Rectangle {
                         vertical-alignment: center;
                         font-size: 14px;
                         font-weight: 600;
-                        color: white;
+                        color: Cores.destaque;
                     }
                 }
             }
@@ -409,7 +410,7 @@ component Botao inherits Rectangle {
         height: parent.height + 8px;
         border-width: 2px;
         border-radius: 13px;
-        border-color: Cores.destaque;
+        border-color: Cores.destaque-fino;
     }
 }
 
@@ -517,7 +518,7 @@ component LinhaDoNome inherits VerticalLayout {
             vertical-alignment: center;
             font-size: 16px;
             font-weight: 600;
-            color: Cores.destaque;
+            color: Cores.destaque-fino;
         }
     }
     // O que fica em volta do campo mostra que só o meio do nome muda
@@ -539,7 +540,7 @@ component LinhaDoNome inherits VerticalLayout {
                 height: 32px;
                 border-radius: 8px;
                 border-width: 2px;
-                border-color: Cores.destaque;
+                border-color: Cores.destaque-fino;
                 background: Cores.fundo;
                 clip: true;
                 campo := TextInput {
@@ -754,7 +755,7 @@ component Escolha inherits Rectangle {
                         width: 20px;
                         height: 20px;
                         source: @image-url("icones/mais.svg");
-                        colorize: Cores.destaque;
+                        colorize: Cores.destaque-fino;
                     }
                 }
                 if root.recado == "": Text {
@@ -836,7 +837,7 @@ component Escolha inherits Rectangle {
                         height: 20px;
                         border-radius: 10px;
                         border-width: disco.escolhido ? 5px : 1.5px;
-                        border-color: disco.escolhido ? Cores.destaque : Cores.controle;
+                        border-color: disco.escolhido ? Cores.destaque-fino : Cores.controle;
                     }
                 }
                 NomeDetalhe {
@@ -899,7 +900,7 @@ component ListaDeArquivos inherits Painel {
                     source: arquivo.situacao == SituacaoDoArquivo.pronto ? @image-url("icones/marca.svg")
                         : arquivo.situacao == SituacaoDoArquivo.falhou ? @image-url("icones/atencao.svg")
                         : @image-url("icones/andando.svg");
-                    colorize: arquivo.situacao == SituacaoDoArquivo.pronto ? Cores.destaque
+                    colorize: arquivo.situacao == SituacaoDoArquivo.pronto ? Cores.destaque-fino
                         : arquivo.situacao == SituacaoDoArquivo.falhou ? Cores.alerta : Cores.apagado;
                 }
             }
@@ -978,7 +979,7 @@ component Andamento inherits VerticalLayout {
             x: 0;
             width: Math.max(10px, parent.width * Math.min(1, root.fracao));
             border-radius: 5px;
-            background: Cores.destaque;
+            background: Cores.destaque-fino;
         }
     }
     Rectangle { height: 12px; }
@@ -1019,7 +1020,7 @@ component Andamento inherits VerticalLayout {
             background: root.larga ? Cores.painel : transparent;
             border-radius: 12px;
             border-width: root.larga ? 1px : 0px;
-            border-color: pasta.atual ? Cores.destaque : Cores.linha;
+            border-color: pasta.atual ? Cores.destaque-fino : Cores.linha;
             if i > 0 && !root.larga: Divisoria { }
             HorizontalLayout {
                 padding-left: 14px;
