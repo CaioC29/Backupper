@@ -1148,13 +1148,16 @@ component Resultado inherits VerticalLayout {
                     padding: 14px;
                     padding-top: 11px;
                     padding-bottom: 11px;
+                    // min-width: sem ele, um caminho comprido e sem espaços alargaria a tela inteira
                     Text {
+                        min-width: 0px;
                         text: falha.nome;
                         font-size: 16px;
                         color: Cores.texto;
                         wrap: word-wrap;
                     }
                     Text {
+                        min-width: 0px;
                         text: falha.motivo;
                         font-size: 14px;
                         color: Cores.alerta;
